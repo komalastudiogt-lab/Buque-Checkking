@@ -8,12 +8,12 @@
   var tab = 'cap', bay = null, sel = '', tt = null;
 
   function mkShip(name) {
-    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [] };
+    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [], inc: [] };
   }
   function defaults() {
     var sh = mkShip('Mi buque');
     return {
-      ships: [sh], cur: sh.id, vib: true,
+      ships: [sh], cur: sh.id, vib: true, theme: 'dark',
       codes: [
         { c: 'EH', color: '#e0525a' }, { c: 'HN', color: '#3fa7d6' }, { c: 'LN', color: '#59c36a' },
         { c: 'BO', color: '#f2a541' }, { c: 'LM', color: '#b57edc' }, { c: 'MI', color: '#2ec4b6' },
@@ -42,7 +42,114 @@
     if (sh.log.length > 5000) sh.log.splice(0, sh.log.length - 5000);
   }
   function save() { try { purgeLog(); } catch (e) {}
-    try { localStorage.setItem(P + 'data', JSON.stringify(S)); } catch (e) {} }
+    try { localStorage.setItem(P + 'data', JSON.stringify(S)); } catch (e) {}
+    try { cleanPhotos(); } catch (e) {} }
+  /* ---------- Fotos (IndexedDB) ---------- */
+  var phDb = null, cpT = null;
+  function phOpen() {
+    return new Promise(function (res, rej) {
+      if (phDb) { res(phDb); return; }
+      if (!window.indexedDB) { rej(new Error('idb')); return; }
+      var r = window.indexedDB.open('bchk_photos', 1);
+      r.onupgradeneeded = function () { r.result.createObjectStore('p'); };
+      r.onsuccess = function () { phDb = r.result; res(phDb); };
+      r.onerror = function () { rej(r.error); };
+    });
+  }
+  function phReq(mode, fn) {
+    return phOpen().then(function (db) {
+      return new Promise(function (res, rej) {
+        var q = fn(db.transaction('p', mode).objectStore('p'));
+        q.onsuccess = function () { res(q.result); };
+        q.onerror = function () { rej(q.error); };
+      });
+    });
+  }
+  function phPut(id, blob) { return phReq('readwrite', function (st) { return st.put(blob, id); }); }
+  function phGet(id) { return phReq('readonly', function (st) { return st.get(id); }); }
+  function phDel(id) { return phReq('readwrite', function (st) { return st.delete(id); }); }
+  function phKeys() { return phReq('readonly', function (st) { return st.getAllKeys(); }); }
+  function cleanPhotos() {
+    if (!window.indexedDB || localStorage.getItem(P + 'ph') !== '1') return;
+    clearTimeout(cpT);
+    cpT = setTimeout(function () {
+      var keep = {}, i, k, z, M;
+      for (i = 0; i < S.ships.length; i++) {
+        for (z = 0; z < 2; z++) {
+          M = z ? S.ships[i].mx : S.ships[i].mk;
+          for (k in M) { (M[k].p || []).forEach(function (id) { keep[id] = 1; }); }
+        }
+      }
+      phKeys().then(function (ks) {
+        ks.forEach(function (id) {
+          if (!keep[id] && Date.now() - parseInt(String(id).slice(0, 8), 36) > 600000) phDel(id).catch(function () {});
+        });
+      }).catch(function () {});
+    }, 1500);
+  }
+  function resizeImage(file) {
+    return new Promise(function (res, rej) {
+      var url = URL.createObjectURL(file), img = new Image();
+      img.onload = function () {
+        var w = img.naturalWidth, h = img.naturalHeight, sc = Math.min(1, 1000 / Math.max(w, h)), c = document.createElement('canvas');
+        c.width = Math.round(w * sc); c.height = Math.round(h * sc);
+        c.getContext('2d').drawImage(img, 0, 0, c.width, c.height);
+        URL.revokeObjectURL(url);
+        c.toBlob(function (b) { if (b) res(b); else rej(new Error('blob')); }, 'image/jpeg', 0.7);
+      };
+      img.onerror = function () { URL.revokeObjectURL(url); rej(new Error('img')); };
+      img.src = url;
+    });
+  }
+  function addPhoto(blob) {
+    var v = $('modal')._v, id = Date.now().toString(36) + Math.floor(Math.random() * 1679616).toString(36);
+    if (!v || !v.p) return Promise.resolve();
+    if (v.p.length >= 3) { toast('Máximo 3 fotos por contenedor'); return Promise.resolve(); }
+    return phPut(id, blob).then(function () {
+      try { localStorage.setItem(P + 'ph', '1'); } catch (e) {}
+      if ($('modal')._v === v) { v.p.push(id); renderPhs(); }
+    });
+  }
+  function pickPhoto(cam) {
+    var f = document.createElement('input');
+    f.type = 'file'; f.accept = 'image/*'; f.style.display = 'none';
+    if (cam) f.setAttribute('capture', 'environment');
+    f.addEventListener('change', function () {
+      var file = f.files && f.files[0];
+      if (f.parentNode) f.parentNode.removeChild(f);
+      if (!file) return;
+      resizeImage(file).then(addPhoto).catch(function () { toast('No se pudo guardar la foto'); });
+    });
+    document.body.appendChild(f); f.click();
+  }
+  function showPhoto(id, blob) {
+    var url = URL.createObjectURL(blob), ov = document.createElement('div');
+    ov.className = 'phov';
+    ov.innerHTML = '<img src="' + url + '"><div class="phact"><button type="button" class="btn" data-x="close">Cerrar</button><button type="button" class="btn dan" data-x="del">Quitar foto</button></div>';
+    ov.addEventListener('click', function (e) {
+      var x = e.target.getAttribute ? e.target.getAttribute('data-x') : null, v = $('modal')._v;
+      if (x === 'del' && v && v.p) { var ix = v.p.indexOf(id); if (ix >= 0) v.p.splice(ix, 1); renderPhs(); }
+      if (x !== null || e.target === ov) { if (ov.parentNode) ov.parentNode.removeChild(ov); URL.revokeObjectURL(url); }
+    });
+    document.body.appendChild(ov);
+  }
+  function renderPhs() {
+    var box = $('phs'), v = $('modal')._v, ids;
+    if (!box || !v || !v.p) return;
+    ids = v.p.slice();
+    Promise.all(ids.map(function (id) { return phGet(id).then(function (b) { return b || null; }).catch(function () { return null; }); })).then(function (bl) {
+      if ($('modal')._v !== v) return;
+      box.innerHTML = '';
+      bl.forEach(function (b, i) {
+        if (!b) { var ix = v.p.indexOf(ids[i]); if (ix >= 0) v.p.splice(ix, 1); return; }
+        var btn = document.createElement('button'), im = document.createElement('img');
+        btn.type = 'button'; btn.className = 'phb'; im.src = URL.createObjectURL(b);
+        btn.appendChild(im);
+        btn.addEventListener('click', function () { showPhoto(ids[i], b); });
+        box.appendChild(btn);
+      });
+    });
+  }
   function SH() {
     for (var i = 0; i < S.ships.length; i++) { if (S.ships[i].id === S.cur) return S.ships[i]; }
     return S.ships[0];
@@ -128,6 +235,12 @@
       if (!hq || typeof hq !== 'object') continue;
       sh.esp.push({ b: (typeof hq.b === 'string') ? hq.b.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : '', t: (typeof hq.t === 'number' && isFinite(hq.t) && hq.t > 0) ? hq.t : 0 });
     }
+    var il = Array.isArray(x.inc) ? x.inc : [];
+    for (i = 0; i < il.length && sh.inc.length < 2000; i++) {
+      hq = il[i];
+      if (!hq || typeof hq !== 'object' || typeof hq.r !== 'string' || !hq.r) continue;
+      sh.inc.push({ t: (typeof hq.t === 'number' && isFinite(hq.t) && hq.t > 0) ? hq.t : 0, r: hq.r.slice(0, 40), n: typeof hq.n === 'string' ? hq.n.slice(0, 40) : '', b: typeof hq.b === 'string' ? hq.b.replace(/[^A-Za-z0-9]/g, '').slice(0, 8) : '' });
+    }
     var mm = [['mk', x.mk, sh.imp], ['mx', x.mx, sh.exp]], z, src, tg, mo, mq;
     for (z = 0; z < 2; z++) {
       src = mm[z][1] || {};
@@ -135,7 +248,8 @@
         mq = src[k];
         if (!mq || typeof mq !== 'object' || !mm[z][2][k]) continue;
         tg = tagStr(String(mq.t || '')); mo = String(mq.n || '').slice(0, 30);
-        if (tg || mo) sh[mm[z][0]][k] = { t: tg, n: mo };
+        var pp = Array.isArray(mq.p) ? mq.p.filter(function (id) { return typeof id === 'string' && /^[a-z0-9]{8,24}$/.test(id); }).slice(0, 3) : [];
+        if (tg || mo || pp.length) sh[mm[z][0]][k] = { t: tg, n: mo, p: pp };
       }
     }
     return sh;
@@ -143,6 +257,7 @@
   function norm(o) {
     var r = defaults(), i;
     r.vib = o.vib !== false;
+    r.theme = o.theme === 'light' ? 'light' : 'dark';
     var cs = [];
     for (i = 0; i < o.codes.length; i++) {
       var c = o.codes[i];
@@ -221,8 +336,14 @@
   }
 
   /* ---------- Dibujo ---------- */
+  function applyTheme() {
+    document.body.className = S.theme === 'light' ? 'light' : '';
+    var mt = document.querySelector ? document.querySelector('meta[name="theme-color"]') : null;
+    if (mt) mt.setAttribute('content', S.theme === 'light' ? '#f2f4f7' : '#0e1319');
+  }
   function render() {
     var c = count(null);
+    applyTheme();
     $('ttl').textContent = SH().name;
     $('cnt').innerHTML = '<button type="button" class="cutb" data-act="cut">Corte<br><b>' + sinceCut() + '</b></button><span class="okc">Desc.<br><b>' + c.d + '</b>/' + c.p + '</span><span>Carg.<br><b>' + c.l + '</b></span>';
     var navb = document.querySelectorAll('nav button');
@@ -276,11 +397,61 @@
     for (i = 0; i < a.length; i++) { if (a[i].t > from && (!to || a[i].t <= to)) n++; }
     return n;
   }
+  var REASONS = ['Lluvia', 'Falla de grúa', 'Falta de personal', 'Falla de equipo', 'Sin camiones', 'Otro'];
+  function incBtn() {
+    var n = (SH().inc || []).length;
+    return '<button type="button" class="mini" data-act="inc">Incidencia' + (n ? ' (' + n + ')' : '') + '</button>';
+  }
+  function incModal() {
+    var g = '', i;
+    for (i = 0; i < REASONS.length; i++) g += '<button type="button" class="hbtn" data-ir="' + i + '"><b>' + esc(REASONS[i]) + '</b></button>';
+    modal('Incidencia' + (bay ? ' - bahía ' + bay : ''), '<input type="text" id="mi" maxlength="40" placeholder="Nota (opcional)"><div class="igrid">' + g + '</div>', [{ t: 'Cancelar' }]);
+    setTimeout(function () { var a = document.activeElement; if (a && a.blur) a.blur(); }, 150);
+  }
+  function incAdd(i) {
+    var sh = SH(), note = ($('mi') ? $('mi').value : '').trim().slice(0, 40), r = REASONS[i];
+    if (r === 'Otro' && !note) { toast('Escribe en la nota cuál fue la incidencia'); return false; }
+    if (!sh.inc) sh.inc = [];
+    sh.inc.push({ t: Date.now(), r: r === 'Otro' ? note : r, n: r === 'Otro' ? '' : note, b: bay || '' });
+    if (sh.inc.length > 2000) sh.inc.shift();
+    save(); vib('exito'); render();
+    toast('Incidencia registrada: ' + sh.inc[sh.inc.length - 1].r);
+    return true;
+  }
+  function incUndo() {
+    var sh = SH();
+    if (!sh.inc || !sh.inc.length) { toast('No hay incidencias'); return; }
+    sure('Quitar última incidencia', 'Se quita "' + sh.inc[sh.inc.length - 1].r + '".', 'Quitar', function () { sh.inc.pop(); save(); render(); });
+  }
+  function incTables(max) {
+    var l = SH().inc || [], by = {}, ks = [], i, h, p;
+    if (!l.length) return '';
+    for (i = 0; i < l.length; i++) { if (!by[l[i].r]) { by[l[i].r] = 0; ks.push(l[i].r); } by[l[i].r]++; }
+    h = '<table class="t2"><tr><th>Motivo</th><th>Veces</th></tr>';
+    for (i = 0; i < ks.length; i++) h += '<tr><td>' + esc(ks[i]) + '</td><td>' + by[ks[i]] + '</td></tr>';
+    h += '</table><table class="t2"><tr><th>Registro</th><th>Motivo</th><th>Bahía</th><th>Nota</th></tr>';
+    for (i = l.length - 1; i >= 0 && (!max || l.length - 1 - i < max); i--) {
+      p = l[i];
+      h += '<tr><td>' + (p.t ? hhd(p.t) : '-') + '</td><td>' + esc(p.r) + '</td><td>' + esc(p.b || '-') + '</td><td>' + esc(p.n) + '</td></tr>';
+    }
+    return h + '</table>' + (max && l.length > max ? '<p class="hint">Se muestran las últimas ' + max + ' de ' + l.length + '. El PDF trae todas.</p>' : '');
+  }
+  function incCard() {
+    var n = (SH().inc || []).length;
+    return '<div class="card"><h4>Incidencias</h4><div class="big"><div><b>' + n + '</b>Registradas</div></div>' + incTables(10) +
+      '<button type="button" class="btn pri blk" data-act="inc">Registrar incidencia</button>' +
+      (n ? '<button type="button" class="btn blk" data-act="uninc">Quitar la última</button>' : '') +
+      '<p class="hint">La hora es la del registro, no la de la incidencia.</p></div>';
+  }
+  function pdfInc() {
+    var n = (SH().inc || []).length;
+    return n ? '<h3>Incidencias</h3><p>Total: <b>' + n + '</b></p>' + pdfT(incTables(0)) : '';
+  }
   function hatBtn() {
     return '<button type="button" class="tapb" data-act="tap">Tapaderas <b>' + ((SH().hat || []).length) + '</b><span>+1</span></button>';
   }
   function espBtn() {
-    return '<button type="button" class="tapb" data-act="esp">Esperas <b>' + ((SH().esp || []).length) + '</b><span>+1</span></button>';
+    return '<button type="button" class="tapb" data-act="esp">Zaperas <b>' + ((SH().esp || []).length) + '</b><span>+1</span></button>';
   }
   function hatModal() {
     var cfg = bcfg(bay), hc = cfg ? (hcStr(cfg.hc || '') || 'BCE') : 'BCE', h = SH().hat || [], n = {}, i, g = '';
@@ -309,12 +480,12 @@
     sh.esp.push({ b: bay || '', t: Date.now() });
     if (sh.esp.length > 2000) sh.esp.shift();
     save(); vib('exito'); render();
-    toast('Espera registrada: ' + sh.esp.length + (bay ? ' (bahía ' + bay + ')' : ''));
+    toast('Zapera registrada: ' + sh.esp.length + (bay ? ' (bahía ' + bay + ')' : ''));
   }
   function espUndo() {
     var sh = SH();
-    if (!sh.esp || !sh.esp.length) { toast('No hay esperas registradas'); return; }
-    sure('Quitar última espera', 'Se quita la última espera registrada.', 'Quitar', function () { sh.esp.pop(); save(); render(); });
+    if (!sh.esp || !sh.esp.length) { toast('No hay zaperas registradas'); return; }
+    sure('Quitar última zapera', 'Se quita la última zapera registrada.', 'Quitar', function () { sh.esp.pop(); save(); render(); });
   }
   function hatTable() {
     var h = SH().hat || [], by = {}, ks = [], i, t, e, r;
@@ -336,7 +507,7 @@
     var h = SH().esp || [], by = {}, ks = [], i, t;
     if (!h.length) return '';
     for (i = 0; i < h.length; i++) { t = h[i].b || '-'; if (!by[t]) { by[t] = 0; ks.push(t); } by[t]++; }
-    t = '<table class="t2"><tr><th>Bahía</th><th>Esperas</th></tr>';
+    t = '<table class="t2"><tr><th>Bahía</th><th>Zaperas</th></tr>';
     for (i = 0; i < ks.length; i++) t += '<tr><td>' + esc(ks[i] === '-' ? 'Sin bahía' : ks[i]) + '</td><td>' + by[ks[i]] + '</td></tr>';
     return t + '</table>';
   }
@@ -346,25 +517,25 @@
       '<button type="button" class="btn pri blk" data-act="tap">Registrar movimiento de tapadera</button>' +
       (n ? '<button type="button" class="btn blk" data-act="untap">Quitar el último</button>' : '') +
       '<p class="hint">Se anota en la bahía seleccionada. Si ya se hizo, también puedes registrarlo después.</p></div>' +
-      '<div class="card"><h4>Esperas (cajas de twistlocks)</h4><div class="big"><div><b>' + m + '</b>Movimientos</div></div>' + espTable() +
-      '<button type="button" class="btn pri blk" data-act="esp">Registrar espera (+1)</button>' +
+      '<div class="card"><h4>Zaperas (cajas de twistlocks)</h4><div class="big"><div><b>' + m + '</b>Movimientos</div></div>' + espTable() +
+      '<button type="button" class="btn pri blk" data-act="esp">Registrar zapera (+1)</button>' +
       (m ? '<button type="button" class="btn blk" data-act="unesp">Quitar la última</button>' : '') + '</div>';
   }
   function pdfHat() {
     var n = (SH().hat || []).length, m = (SH().esp || []).length;
-    return (n ? '<h3>Tapaderas</h3><p>Movimientos de tapaderas: <b>' + n + '</b></p>' + pdfT(hatTable()) : '') + (m ? '<h3>Esperas (cajas de twistlocks)</h3><p>Total: <b>' + m + '</b></p>' + pdfT(espTable()) : '');
+    return (n ? '<h3>Tapaderas</h3><p>Movimientos de tapaderas: <b>' + n + '</b></p>' + pdfT(hatTable()) : '') + (m ? '<h3>Zaperas (cajas de twistlocks)</h3><p>Total: <b>' + m + '</b></p>' + pdfT(espTable()) : '');
   }
   function renderTools() {
     var h = '', c = count(bay || null);
     if (tab === 'cap') h = '<p class="step">Paso 1: captura el plano</p>' + palette(true);
-    else if (tab === 'des') h = '<p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p><div class="hbar">' + hatBtn() + espBtn() + '</div>';
-    else h = '<p class="step">Paso 3: carga</p><div class="hbar">' + hatBtn() + espBtn() + '</div>' + palette(false);
+    else if (tab === 'des') h = '<div class="stepbar"><p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p>' + incBtn() + '</div><div class="hbar">' + hatBtn() + espBtn() + '</div>';
+    else h = '<div class="stepbar"><p class="step">Paso 3: carga</p>' + incBtn() + '</div><div class="hbar">' + hatBtn() + espBtn() + '</div>' + palette(false);
     $('tools').innerHTML = h;
   }
   function tagHtml(M, k) {
     var m = M[k], t;
     if (!m) return '';
-    t = m.t + (m.n ? '*' : '');
+    t = m.t + (m.n ? '*' : '') + ((m.p && m.p.length) ? '•' : '');
     return t ? '<i class="tg">' + t + '</i>' : '';
   }
   function renderGrid() {
@@ -408,13 +579,14 @@
   function renderRes() {
     var t = count(null), h = '';
     h += '<div class="card"><h4>Totales - ' + esc(SH().name) + '</h4><div class="big"><div><b>' + t.p + '</b>Plan</div><div><b>' + t.d + '</b>Descargados</div><div><b>' + (t.p - t.d) + '</b>Pendientes</div><div><b>' + t.l + '</b>Cargados</div></div>';
-    h += '<p class="hint">Movimientos totales: <b>' + (t.d + t.l) + '</b>' + (t.na ? ' - Contenedores N/A (no se mueven): <b>' + t.na + '</b>' : '') + ((SH().hat || []).length ? ' - Tapaderas: <b>' + SH().hat.length + '</b>' : '') + ((SH().esp || []).length ? ' - Esperas: <b>' + SH().esp.length + '</b>' : '') + '</p></div>';
-    h += cutsCard() + hatCard() + marksCard();
+    h += '<p class="hint">Movimientos totales: <b>' + (t.d + t.l) + '</b>' + (t.na ? ' - Contenedores N/A (no se mueven): <b>' + t.na + '</b>' : '') + ((SH().hat || []).length ? ' - Tapaderas: <b>' + SH().hat.length + '</b>' : '') + ((SH().esp || []).length ? ' - Zaperas: <b>' + SH().esp.length + '</b>' : '') + '</p></div>';
+    h += cutsCard() + hatCard() + incCard() + marksCard();
     h += '<div class="card"><h4>Por bahía</h4>' + tabla() + '</div>';
     h += '<div class="card"><h4>Archivos</h4><button type="button" class="btn pri blk" data-act="pdf">Compartir resumen en PDF</button>' +
       '<button type="button" class="btn blk" data-act="bak">Guardar respaldo (JSON)</button>' +
       '<button type="button" class="btn blk" data-act="res">Restaurar respaldo</button></div>';
-    h += '<div class="card"><h4>Ajustes</h4><div class="row"><span>Vibrar al marcar</span><button type="button" class="sw' + (S.vib ? ' on' : '') + '" data-act="vib" aria-label="Vibración"></button></div>' +
+    h += '<div class="card"><h4>Ajustes</h4><div class="row"><span>Modo claro</span><button type="button" class="sw' + (S.theme === 'light' ? ' on' : '') + '" data-act="theme" aria-label="Modo claro"></button></div>' +
+      '<div class="row"><span>Vibrar al marcar</span><button type="button" class="sw' + (S.vib ? ' on' : '') + '" data-act="vib" aria-label="Vibración"></button></div>' +
       '<button type="button" class="btn blk" data-act="vtest">Probar vibración</button>' +
       '<button type="button" class="btn blk" data-act="ships">Cambiar o agregar buque</button>' +
       '<button type="button" class="btn blk" data-act="dep">Depurar este buque (nueva operación)</button>' +
@@ -422,7 +594,7 @@
       '<button type="button" class="btn dan blk" data-act="wipe">Borrar todo</button></div>' +
       '<div class="card"><h4>Ayuda rápida</h4><p class="hint">Paso 1: elige un código y toca las celdas. Tocar el mismo código quita la celda; elegir otro la cambia. N/A es un contenedor que no se mueve.<br><br>' +
       'Paso 2: toca un contenedor para marcarlo descargado; otra vez para deshacer.<br><br>Paso 3: elige el código y toca donde cargaste.<br><br>' +
-      'Mantén presionada una celda con contenedor para marcas y notas. Mantén presionado un código y arrástralo para moverlo de lugar.</p></div>';
+      'Mantén presionada una celda con contenedor para marcas, notas y fotos. Mantén presionado un código y arrástralo para moverlo de lugar.</p></div>';
     $('res').innerHTML = h;
   }
   function hhd(t) { var d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + hh(t); }
@@ -460,7 +632,7 @@
     toast('Corte: ' + (d + c + h + e) + ' movimientos (' + period(from, now) + ')');
   }
   function cutsTable() {
-    var cs = SH().cuts || [], h = '<table class="t2"><tr><th>#</th><th>Periodo</th><th>Mov.</th><th>Desc.</th><th>Carg.</th><th>Tapa.</th><th>Esp.</th></tr>', i, tot = 0;
+    var cs = SH().cuts || [], h = '<table class="t2"><tr><th>#</th><th>Periodo</th><th>Mov.</th><th>Desc.</th><th>Carg.</th><th>Tapa.</th><th>Zap.</th></tr>', i, tot = 0;
     for (i = 0; i < cs.length; i++) {
       h += '<tr><td>' + (i + 1) + '</td><td>' + period(cs[i].from, cs[i].to) + '</td><td><b>' + cutN(cs[i]) + '</b></td><td>' + cs[i].d + '</td><td>' + cs[i].c + '</td><td>' + (cs[i].h || 0) + '</td><td>' + (cs[i].e || 0) + '</td></tr>';
       tot += cutN(cs[i]);
@@ -523,7 +695,7 @@
       for (k in M) {
         m = M[k]; names = [];
         for (var i = 0; i < m.t.length; i++) names.push(TAGS[m.t.charAt(i)]);
-        rows.push([z ? 'Carga' : 'Plano', k.split('|'), names.join(', '), m.n]);
+        rows.push([z ? 'Carga' : 'Plano', k.split('|'), names.join(', '), m.n + ((m.p && m.p.length) ? ' [' + m.p.length + (m.p.length === 1 ? ' foto' : ' fotos') + ']' : '')]);
       }
     }
     return rows;
@@ -576,17 +748,18 @@
     var sh = SH(), ex = tab === 'exp', has = ex ? sh.exp[k] : sh.imp[k];
     if (tab === 'res') return;
     if (!has) { toast('Primero coloca un contenedor en la celda'); return; }
-    var M = ex ? sh.mx : sh.mk, cur = M[k] || { t: '', n: '' }, v = { t: cur.t }, p = k.split('|'), g = '', a;
+    var M = ex ? sh.mx : sh.mk, cur = M[k] || { t: '', n: '', p: [] }, v = { t: cur.t, p: (cur.p || []).slice() }, p = k.split('|'), g = '', a;
     for (a in TAGS) { g += '<button type="button" class="tgb' + (v.t.indexOf(a) >= 0 ? ' on' : '') + '" data-tg="' + a + '">' + TAGS[a] + '</button>'; }
-    modal('Bahía ' + p[0] + ' - celda ' + p[1] + '-' + p[2], '<p>Contenedor ' + esc(has) + '</p><div class="tgs">' + g + '</div><input type="text" id="mi" maxlength="30" placeholder="Nota o número de contenedor" value="' + esc(cur.n) + '">', [
+    modal('Bahía ' + p[0] + ' - celda ' + p[1] + '-' + p[2], '<p>Contenedor ' + esc(has) + '</p><div class="tgs">' + g + '</div><input type="text" id="mi" maxlength="30" placeholder="Nota o número de contenedor" value="' + esc(cur.n) + '"><div class="lbl">Fotos</div><div class="phs" id="phs"></div><div class="acts"><button type="button" class="mini" data-ph="cam">Tomar foto</button><button type="button" class="mini" data-ph="gal">De la galería</button></div>', [
       { t: 'Cancelar' },
       { t: 'Guardar', cls: 'pri', fn: function () {
         var t = tagStr(v.t), n = $('mi').value.trim().slice(0, 30);
-        if (!t && !n) delete M[k]; else M[k] = { t: t, n: n };
+        if (!t && !n && !v.p.length) delete M[k]; else M[k] = { t: t, n: n, p: v.p.slice(0, 3) };
         save(); render();
       } }
     ]);
     $('modal')._v = v;
+    renderPhs();
   }
   function addBay() {
     ask('Nueva bahía', 'Solo números o letras sin acentos (ejemplo: 02)', '', function (v) {
@@ -780,7 +953,7 @@
       for (k in sh.imp) { if (sh.imp[k] === NA || !sh.done[k]) { ni[k] = sh.imp[k]; if (sh.mk[k]) nm[k] = sh.mk[k]; } }
       for (k in sh.exp) { ni[k] = sh.exp[k]; if (sh.mx[k]) nm[k] = sh.mx[k]; else delete nm[k]; }
     }
-    sh.imp = ni; sh.mk = nm; sh.done = {}; sh.exp = {}; sh.mx = {}; sh.log = []; sh.cuts = []; sh.hat = []; sh.esp = [];
+    sh.imp = ni; sh.mk = nm; sh.done = {}; sh.exp = {}; sh.mx = {}; sh.log = []; sh.cuts = []; sh.hat = []; sh.esp = []; sh.inc = [];
     n = 0; for (k in ni) { if (ni[k] !== NA) n++; }
     tab = 'cap'; save(); render();
     toast(w === 'keep' ? 'Plano nuevo: ' + n + ' contenedores a bordo' : 'Buque listo para una operación nueva');
@@ -844,7 +1017,7 @@
     var t = count(null), box = $('pdfbox');
     box.innerHTML = '<div style="background:#fff;color:#000;padding:20px;font-family:sans-serif"><h2 style="margin:0">' + esc(SH().name) + '</h2><p>Resumen de operación - ' + stamp() +
       '</p><p><b>Plan:</b> ' + t.p + ' &nbsp; <b>Descargados:</b> ' + t.d + ' &nbsp; <b>Pendientes:</b> ' + (t.p - t.d) + ' &nbsp; <b>Cargados:</b> ' + t.l + ' &nbsp; <b>Movimientos:</b> ' + (t.d + t.l) + '</p>' +
-      pdfT(tabla()) + ((SH().cuts || []).length ? '<h3>Cortes de hora</h3>' + pdfT(cutsTable()) : '') + pdfHat() + (marksHTML(0) ? '<h3>Marcas y notas</h3>' + pdfT(marksHTML(0)) : '') + '</div>';
+      pdfT(tabla()) + ((SH().cuts || []).length ? '<h3>Cortes de hora</h3>' + pdfT(cutsTable()) : '') + pdfHat() + pdfInc() + (marksHTML(0) ? '<h3>Marcas y notas</h3>' + pdfT(marksHTML(0)) : '') + '</div>';
     var name = 'BuqueChecking_' + stamp() + '.pdf';
     window.html2pdf().from(box.firstChild).set({ margin: 8, jsPDF: { unit: 'mm', format: 'a4' } }).outputPdf('datauristring').then(function (u) {
       var b64 = u.split(',')[1];
@@ -857,6 +1030,9 @@
   function act(a) {
     if (a === 'cut') cutNow();
     else if (a === 'tap') hatModal();
+    else if (a === 'inc') incModal();
+    else if (a === 'uninc') incUndo();
+    else if (a === 'theme') { S.theme = S.theme === 'light' ? 'dark' : 'light'; save(); render(); }
     else if (a === 'untap') hatUndo();
     else if (a === 'esp') espAdd();
     else if (a === 'unesp') espUndo();
@@ -1074,6 +1250,9 @@
         if (editC) codeModal(pc); else { sel = pc; render(); }
         return;
       }
+      var phb = up(e.target, 'data-ph');
+      if (phb) { pickPhoto(phb.getAttribute('data-ph') === 'cam'); return; }
+      if ((el = up(e.target, 'data-ir'))) { if (incAdd(+el.getAttribute('data-ir')) !== false) closeModal(); return; }
       if ((el = up(e.target, 'data-hp'))) { var hp = el.getAttribute('data-hp'); closeModal(); hatAdd(hp); return; }
       if ((el = up(e.target, 'data-hc')) && m._v) {
         var hq2 = el.getAttribute('data-hc'), on3 = m._v.hc.indexOf(hq2) < 0, nv = on3 ? hcStr(m._v.hc + hq2) : m._v.hc.replace(hq2, '');
@@ -1151,5 +1330,6 @@
   load();
   decorateNav();
   render();
+  window.__bc = { addPhoto: addPhoto };
   window.__appListo = true;
 })();

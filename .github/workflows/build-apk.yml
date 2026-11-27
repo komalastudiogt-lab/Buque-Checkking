@@ -90,6 +90,8 @@ jobs:
 
           # Permiso de vibración (se concede solo al instalar, no pide autorización)
           grep -q "android.permission.VIBRATE" android/app/src/main/AndroidManifest.xml || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.VIBRATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          # Permiso de cámara (para el botón Tomar foto de las marcas)
+          grep -q "android.permission.CAMERA" android/app/src/main/AndroidManifest.xml || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
 
           if [ -f icon.png ]; then
             mkdir -p assets

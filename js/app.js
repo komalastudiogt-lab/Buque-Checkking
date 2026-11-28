@@ -13,7 +13,7 @@
   function defaults() {
     var sh = mkShip('Mi buque');
     return {
-      ships: [sh], cur: sh.id, vib: true, theme: 'dark',
+      ships: [sh], cur: sh.id, vib: true, theme: 'dark', accent: 'amber', fs: 'md',
       codes: [
         { c: 'EH', color: '#e0525a' }, { c: 'HN', color: '#3fa7d6' }, { c: 'LN', color: '#59c36a' },
         { c: 'BO', color: '#f2a541' }, { c: 'LM', color: '#b57edc' }, { c: 'MI', color: '#2ec4b6' },
@@ -179,6 +179,9 @@
     return o;
   }
   var HN = { B: 'Babor', C: 'Centro', E: 'Estribor' };
+  var ACC = { amber: { d: '#f5b942', l: '#b36200', n: 'Ámbar' }, blue: { d: '#5aa9ff', l: '#1f6fd1', n: 'Azul' }, green: { d: '#3ddc84', l: '#17803d', n: 'Verde' }, red: { d: '#ff6b6b', l: '#c62828', n: 'Rojo' }, purple: { d: '#b78cff', l: '#7b3fc4', n: 'Morado' } };
+  var FS = { sm: 0.9, md: 1, lg: 1.14 };
+  function rgbOf(h) { return parseInt(h.substr(1, 2), 16) + ',' + parseInt(h.substr(3, 2), 16) + ',' + parseInt(h.substr(5, 2), 16); }
   function tagStr(t) {
     var o = '', a = 'RPVD', i;
     for (i = 0; i < a.length; i++) { if (t.indexOf(a.charAt(i)) >= 0) o += a.charAt(i); }
@@ -258,7 +261,9 @@
   function norm(o) {
     var r = defaults(), i;
     r.vib = o.vib !== false;
-    r.theme = o.theme === 'light' ? 'light' : 'dark';
+    r.theme = (o.theme === 'light' || o.theme === 'oled') ? o.theme : 'dark';
+    r.accent = ACC[o.accent] ? o.accent : 'amber';
+    r.fs = FS[o.fs] ? o.fs : 'md';
     var cs = [];
     for (i = 0; i < o.codes.length; i++) {
       var c = o.codes[i];
@@ -338,11 +343,13 @@
 
   /* ---------- Dibujo ---------- */
   function applyTheme() {
-    if (document.body.classList) document.body.classList.toggle('light', S.theme === 'light');
+    var b = document.body, light = S.theme === 'light', ac = ACC[S.accent] || ACC.amber, hx = light ? ac.l : ac.d;
+    if (b.classList) { b.classList.toggle('light', light); b.classList.toggle('oled', S.theme === 'oled'); }
+    if (b.style && b.style.setProperty) { b.style.setProperty('--ac', hx); b.style.setProperty('--ac-rgb', rgbOf(hx)); b.style.setProperty('--fs', String(FS[S.fs] || 1)); }
     var mt = document.querySelector ? document.querySelector('meta[name="theme-color"]') : null;
-    if (mt) mt.setAttribute('content', S.theme === 'light' ? '#f2f4f7' : '#0e1319');
+    if (mt) mt.setAttribute('content', light ? '#f2f4f7' : (S.theme === 'oled' ? '#000000' : '#0e1319'));
   }
-  var fabOpen = false, hlK = null, hlT = null;
+  var fabOpen = false, hlK = null, hlT = null, popK = null, prevTab = null;
   var IC = {
     era: '<path d="M7 21h10M5.5 13.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 20H8l-2.5-2.5a2 2 0 0 1 0-4z"/>',
     find: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>',
@@ -365,7 +372,8 @@
   }
   function renderProg() {
     var t = count(null), sh = SH(), meta = sh.meta || 0, pd = t.p ? Math.round(t.d * 100 / t.p) : 0, pl = meta ? Math.min(100, Math.round(t.l * 100 / meta)) : 0;
-    $('prog').innerHTML = '<div class="pg"><span>Descarga <b>' + t.d + '/' + t.p + '</b> - ' + pd + '%</span><i><b style="width:' + pd + '%"></b></i></div>' +
+    var full = t.p > 0 && t.d === t.p;
+    $('prog').innerHTML = '<div class="pg' + (full ? ' full' : '') + '"><span>' + (full ? 'Descarga completa ' + CHK + ' <b>' + t.d + '/' + t.p + '</b>' : 'Descarga <b>' + t.d + '/' + t.p + '</b> - ' + pd + '%') + '</span><i><b style="width:' + pd + '%"></b></i></div>' +
       '<button type="button" class="pg cg" data-act="meta"><span>Carga <b>' + t.l + (meta ? '/' + meta + '</b> - ' + pl + '%' : '</b> - fijar meta') + '</span><i><b style="width:' + pl + '%"></b></i></button>';
   }
   function fabItem(a, name, n) {
@@ -390,6 +398,19 @@
     if (np) { np.scrollLeft = sl; np.scrollTop = st; }
     layoutVars();
   }
+  function fx(el) {
+    if (!el || !el.classList) return;
+    el.classList.remove('fx'); void el.offsetWidth; el.classList.add('fx');
+    setTimeout(function () { el.classList.remove('fx'); }, 280);
+  }
+  function showSplash() {
+    var d = document.createElement('div');
+    d.id = 'splash';
+    d.innerHTML = '<img src="./icon.png" alt="" onerror="this.style.display=\'none\'"><h1>Buque Checking</h1><p>Plano, descarga y carga</p>';
+    document.body.appendChild(d);
+    setTimeout(function () { d.className = 'out'; }, 1100);
+    setTimeout(function () { if (d.parentNode) d.parentNode.removeChild(d); }, 1500);
+  }
   function render() {
     var c = count(null);
     applyTheme();
@@ -398,6 +419,8 @@
     var navb = document.querySelectorAll('nav button');
     for (var i = 0; i < navb.length; i++) { navb[i].className = navb[i].getAttribute('data-tab') === tab ? 'on' : ''; }
     var r = tab === 'res';
+    if (prevTab !== null && prevTab !== tab) { $('main').scrollTop = 0; fx($('grid')); fx($('res')); fx($('tools')); }
+    prevTab = tab;
     $('bays').hidden = r; $('tools').hidden = r; $('grid').hidden = r; $('res').hidden = !r;
     renderProg();
     if (r) { renderRes(); renderDock(); renderFab(); return; }
@@ -407,7 +430,7 @@
     var h = '', b = SH().bays, i, q, pc;
     for (i = 0; i < b.length; i++) {
       q = count(b[i].id); pc = q.p ? Math.round(q.d * 100 / q.p) : 0;
-      h += '<button type="button" class="bay' + (b[i].id === bay ? ' on' : '') + '" data-bay="' + esc(b[i].id) + '"><span>' + esc(b[i].id) + '</span>' + (q.p ? '<i class="bp"><b style="width:' + pc + '%"></b></i>' : '') + '</button>';
+      h += '<button type="button" class="bay' + (b[i].id === bay ? ' on' : '') + ((q.p && pc === 100) ? ' ok' : '') + '" data-bay="' + esc(b[i].id) + '"><span>' + esc(b[i].id) + ((q.p && pc === 100) ? CHK : '') + '</span>' + (q.p ? '<i class="bp"><b style="width:' + pc + '%"></b></i>' : '') + '</button>';
     }
     h += '<button type="button" class="bay" data-addbay="1">+ Bahía</button>';
     $('bays').innerHTML = h;
@@ -596,7 +619,7 @@
       return;
     }
     var M = tab === 'exp' ? sh.mx : sh.mk, R = rowLabels(cfg.rows), secs = [['SOBRE CUBIERTA', tierLabels(true, cfg.on)], ['BAJO CUBIERTA', tierLabels(false, cfg.un)]];
-    var h = '<div class="g' + (cfg.rows > 12 ? ' sm' : '') + '" style="grid-template-columns:24px repeat(' + R.length + ',minmax(0,1fr))"><div></div>', i, j, s, k, v, t;
+    var h = '<div class="sides"><span>BABOR</span><span class="cj">CRUJÍA</span><span>ESTRIBOR</span></div><div class="g' + (cfg.rows > 12 ? ' sm' : '') + '" style="grid-template-columns:24px repeat(' + R.length + ',minmax(0,1fr))"><div></div>', i, j, s, k, v, t;
     for (i = 0; i < R.length; i++) h += '<div class="ch" data-col="' + R[i] + '">' + R[i] + '</div>';
     for (s = 0; s < 2; s++) {
       if (!secs[s][1].length) continue;
@@ -623,9 +646,14 @@
         }
       }
     }
-    h += '</div><button type="button" class="btn blk" data-editcells="1">Editar celdas de la bahía ' + esc(bay) + '</button>' +
-      '<button type="button" class="btn blk" data-delbay="1">Eliminar bahía ' + esc(bay) + '</button>';
+    h += '</div><div class="brow"><button type="button" class="mini" data-editcells="1">Editar celdas</button><button type="button" class="mini dng" data-delbay="1">Eliminar bahía</button></div>';
     $('grid').innerHTML = h;
+    (function () {
+      var hz = R.indexOf('00') >= 0, cs = $('grid').querySelectorAll('[data-k]'), hs = $('grid').querySelectorAll('.ch'), z, q, pe;
+      for (z = 0; z < cs.length; z++) { q = cs[z].getAttribute('data-k').split('|')[1]; if (hz ? q === '00' : q === '02') cs[z].classList.add(hz ? 'crj' : 'crr'); }
+      for (z = 0; z < hs.length; z++) { q = hs[z].getAttribute('data-col'); if (hz ? q === '00' : q === '02') hs[z].classList.add('crh'); }
+      if (popK) { pe = $('grid').querySelector('[data-k="' + popK + '"]'); if (pe) pe.classList.add('pop'); popK = null; }
+    })();
     if (hlK) hlOn(hlK);
   }
   function hlOff() {
@@ -641,16 +669,33 @@
     for (i = 0; i < a.length; i++) { if (a[i].getAttribute('data-col') === p[1] || a[i].getAttribute('data-tier') === p[2]) a[i].classList.add('hlh'); }
     hlK = k;
   }
+  function chartCard() {
+    var t = count(null), sh = SH(), meta = sh.meta || 0, pd = t.p ? Math.round(t.d * 100 / t.p) : 0, pl = meta ? Math.min(100, Math.round(t.l * 100 / meta)) : 0;
+    var C1 = 2 * Math.PI * 42, C2 = 2 * Math.PI * 30, b = sh.bays, i, q, p2, h;
+    function ring(r, C, pc, col) {
+      return '<circle cx="50" cy="50" r="' + r + '" fill="none" style="stroke:var(--bd)" stroke-width="9" opacity=".6"/><circle cx="50" cy="50" r="' + r + '" fill="none" style="stroke:' + col + '" stroke-width="9" stroke-linecap="round" stroke-dasharray="' + (C * pc / 100).toFixed(1) + ' ' + C.toFixed(1) + '" transform="rotate(-90 50 50)"/>';
+    }
+    h = '<div class="card"><h4>Avance</h4><div class="chart"><svg viewBox="0 0 100 100" width="130" height="130">' + ring(42, C1, pd, 'var(--ok)') + (meta ? ring(30, C2, pl, 'var(--ac)') : '') +
+      '<text x="50" y="55" text-anchor="middle" style="fill:var(--tx);font-size:17px;font-weight:800">' + pd + '%</text></svg><div class="legend"><div><i style="background:var(--ok)"></i>Descarga ' + t.d + '/' + t.p + '</div>' +
+      (meta ? '<div><i style="background:var(--ac)"></i>Carga ' + t.l + '/' + meta + '</div>' : '<div class="hint">Fija una meta de carga para ver su anillo</div>') + '</div></div>';
+    for (i = 0; i < b.length; i++) {
+      q = count(b[i].id); p2 = q.p ? Math.round(q.d * 100 / q.p) : 0;
+      h += '<div class="hb"><span>' + esc(b[i].id) + '</span><i><b style="width:' + p2 + '%"></b></i><em>' + q.d + '/' + q.p + '</em></div>';
+    }
+    return h + '</div>';
+  }
   function renderRes() {
     var t = count(null), h = '';
     h += '<div class="card"><h4>Totales - ' + esc(SH().name) + '</h4><div class="big"><div><b>' + t.p + '</b>Plan</div><div><b>' + t.d + '</b>Descargados</div><div><b>' + (t.p - t.d) + '</b>Pendientes</div><div><b>' + t.l + '</b>Cargados</div></div>';
     h += '<p class="hint">Movimientos totales: <b>' + (t.d + t.l) + '</b>' + (t.na ? ' - Contenedores N/A (no se mueven): <b>' + t.na + '</b>' : '') + ((SH().hat || []).length ? ' - Tapaderas: <b>' + SH().hat.length + '</b>' : '') + ((SH().esp || []).length ? ' - Zaperas: <b>' + SH().esp.length + '</b>' : '') + '</p></div>';
-    h += cutsCard() + hatCard() + incCard() + marksCard();
+    h += chartCard() + cutsCard() + hatCard() + incCard() + marksCard();
     h += '<div class="card"><h4>Por bahía</h4>' + tabla() + '</div>';
     h += '<div class="card"><h4>Archivos</h4><button type="button" class="btn pri blk" data-act="pdf">Compartir resumen en PDF</button>' +
       '<button type="button" class="btn blk" data-act="bak">Guardar respaldo (JSON)</button>' +
       '<button type="button" class="btn blk" data-act="res">Restaurar respaldo</button></div>';
-    h += '<div class="card"><h4>Ajustes</h4><div class="row"><span>Modo claro</span><button type="button" class="sw' + (S.theme === 'light' ? ' on' : '') + '" data-act="theme" aria-label="Modo claro"></button></div>' +
+    h += '<div class="card"><h4>Ajustes</h4><div class="lbl">Tema</div><div class="seg2">' + [['dark', 'Oscuro'], ['oled', 'Negro'], ['light', 'Claro']].map(function (q) { return '<button type="button" data-theme="' + q[0] + '"' + (S.theme === q[0] ? ' class="on"' : '') + '>' + q[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="lbl">Color de acento</div><div class="accs">' + Object.keys(ACC).map(function (q) { return '<button type="button" class="acb' + (S.accent === q ? ' on' : '') + '" style="background:' + (S.theme === 'light' ? ACC[q].l : ACC[q].d) + '" data-acc="' + q + '" aria-label="' + ACC[q].n + '"></button>'; }).join('') + '</div>' +
+      '<div class="lbl">Tamaño de texto</div><div class="seg2">' + [['sm', 'Pequeño'], ['md', 'Normal'], ['lg', 'Grande']].map(function (q) { return '<button type="button" data-fs="' + q[0] + '"' + (S.fs === q[0] ? ' class="on"' : '') + '>' + q[1] + '</button>'; }).join('') + '</div>' +
       '<div class="row"><span>Vibrar al marcar</span><button type="button" class="sw' + (S.vib ? ' on' : '') + '" data-act="vib" aria-label="Vibración"></button></div>' +
       '<button type="button" class="btn blk" data-act="vtest">Probar vibración</button>' +
       '<button type="button" class="btn blk" data-act="ships">Cambiar o agregar buque</button>' +
@@ -706,7 +751,7 @@
   }
   function cutsCard() {
     var cs = SH().cuts || [], h = '<div class="card"><h4>Cortes de hora</h4>', i;
-    if (!cs.length) return h + '<p class="hint">Aún no hay cortes. Toca el botón Corte de arriba al terminar cada periodo.</p></div>';
+    if (!cs.length) return h + '<p class="hint">Aún no hay cortes. Toca el botón + (abajo a la derecha) y elige Corte al terminar cada periodo.</p></div>';
     h += '<div class="seq">';
     for (i = 0; i < cs.length; i++) h += '<span>' + cutN(cs[i]) + '</span>';
     return h + '</div>' + cutsTable() + '<button type="button" class="btn blk" data-act="uncut">Eliminar último corte</button></div>';
@@ -794,7 +839,8 @@
 
   /* ---------- Acciones ---------- */
   function tapCell(k) {
-    var sh = SH();
+    var sh = SH(), pre = count(bay), preAll = count(null);
+    popK = k;
     if (tab === 'cap') {
       if (!sel || sh.imp[k] === sel) { delete sh.imp[k]; delete sh.done[k]; }
       else { sh.imp[k] = sel; if (sel === NA) delete sh.done[k]; }
@@ -808,6 +854,11 @@
       if (sh.exp[k]) { delete sh.exp[k]; vib('aviso'); } else { sh.exp[k] = (sel && sel !== NA) ? sel : firstReal(); logAdd('C', k); vib('exito'); }
     }
     save(); render();
+    if (tab === 'des' && sh.done[k]) {
+      var post = count(bay), postAll = count(null);
+      if (postAll.p > 0 && postAll.d === postAll.p && preAll.d < preAll.p) { toast('Descarga completa del buque'); vib('exito'); }
+      else if (post.p > 0 && post.d === post.p && pre.d < pre.p) { toast('Bahía ' + bay + ' completa'); vib('exito'); }
+    }
   }
   function cellDetails(k) {
     var sh = SH(), ex = tab === 'exp', has = ex ? sh.exp[k] : sh.imp[k];
@@ -1368,6 +1419,9 @@
       if (tab !== 'cap' && (!sel || (tab === 'exp' && sel === NA))) sel = firstReal();
       render(); return;
     }
+    if ((el = up(e.target, 'data-theme'))) { S.theme = (el.getAttribute('data-theme') === 'light' || el.getAttribute('data-theme') === 'oled') ? el.getAttribute('data-theme') : 'dark'; save(); render(); return; }
+    if ((el = up(e.target, 'data-acc'))) { if (ACC[el.getAttribute('data-acc')]) { S.accent = el.getAttribute('data-acc'); save(); render(); } return; }
+    if ((el = up(e.target, 'data-fs'))) { if (FS[el.getAttribute('data-fs')]) { S.fs = el.getAttribute('data-fs'); save(); render(); } return; }
     if ((el = up(e.target, 'data-bay'))) {
       bay = el.getAttribute('data-bay'); render();
       var onb = $('bays').querySelector('.bay.on');
@@ -1442,6 +1496,7 @@
   load();
   decorateNav();
   buildChrome();
+  showSplash();
   initSwipe();
   window.addEventListener('resize', function () { layoutVars(); });
   render();

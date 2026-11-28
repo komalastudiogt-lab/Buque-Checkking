@@ -8,7 +8,7 @@
   var tab = 'cap', bay = null, sel = '', tt = null;
 
   function mkShip(name) {
-    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [], inc: [] };
+    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [], inc: [], meta: 0 };
   }
   function defaults() {
     var sh = mkShip('Mi buque');
@@ -223,6 +223,7 @@
       q = cu[i];
       if (q && isFinite(q.from) && isFinite(q.to) && q.from > 0 && q.to > 0) sh.cuts.push({ from: +q.from, to: +q.to, d: lim(q.d, 0, 99999, 0), c: lim(q.c, 0, 99999, 0), h: lim(q.h, 0, 99999, 0), e: lim(q.e, 0, 99999, 0) });
     }
+    sh.meta = lim(x.meta, 0, 99999, 0);
     var hl = Array.isArray(x.hat) ? x.hat : [], hq;
     for (i = 0; i < hl.length && sh.hat.length < 2000; i++) {
       hq = hl[i];
@@ -337,43 +338,92 @@
 
   /* ---------- Dibujo ---------- */
   function applyTheme() {
-    document.body.className = S.theme === 'light' ? 'light' : '';
+    if (document.body.classList) document.body.classList.toggle('light', S.theme === 'light');
     var mt = document.querySelector ? document.querySelector('meta[name="theme-color"]') : null;
     if (mt) mt.setAttribute('content', S.theme === 'light' ? '#f2f4f7' : '#0e1319');
+  }
+  var fabOpen = false, hlK = null, hlT = null;
+  var IC = {
+    era: '<path d="M7 21h10M5.5 13.5l7-7a2 2 0 0 1 2.8 0l3.2 3.2a2 2 0 0 1 0 2.8L12 20H8l-2.5-2.5a2 2 0 0 1 0-4z"/>',
+    find: '<circle cx="11" cy="11" r="6"/><path d="M20 20l-4-4"/>',
+    add: '<path d="M12 5v14M5 12h14"/>',
+    edit: '<path d="M4 20l1-4L16 5l3 3L8 19z"/>'
+  };
+  function ico(n, sz) { return '<svg viewBox="0 0 24 24" width="' + (sz || 20) + '" height="' + (sz || 20) + '" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' + IC[n] + '</svg>'; }
+  function buildChrome() {
+    var hd = document.querySelector('header'), pr = document.createElement('div'), dk = document.createElement('div'), fb = document.createElement('button'), fm = document.createElement('div');
+    pr.id = 'prog'; dk.id = 'dock'; dk.hidden = true;
+    fb.id = 'fab'; fb.type = 'button'; fb.setAttribute('data-fab', '1'); fb.setAttribute('aria-label', 'Acciones rápidas');
+    fm.id = 'fabm'; fm.setAttribute('data-fabm', '1'); fm.hidden = true;
+    if (hd && hd.parentNode) hd.parentNode.insertBefore(pr, hd.nextSibling); else document.body.appendChild(pr);
+    document.body.appendChild(dk); document.body.appendChild(fb); document.body.appendChild(fm);
+  }
+  function layoutVars() {
+    var nav = document.querySelector('nav'), dk = $('dock'), st = document.documentElement.style;
+    if (nav) st.setProperty('--navtop', Math.round(window.innerHeight - nav.getBoundingClientRect().top) + 'px');
+    st.setProperty('--dockh', ((dk && !dk.hidden) ? dk.offsetHeight : 0) + 'px');
+  }
+  function renderProg() {
+    var t = count(null), sh = SH(), meta = sh.meta || 0, pd = t.p ? Math.round(t.d * 100 / t.p) : 0, pl = meta ? Math.min(100, Math.round(t.l * 100 / meta)) : 0;
+    $('prog').innerHTML = '<div class="pg"><span>Descarga <b>' + t.d + '/' + t.p + '</b> - ' + pd + '%</span><i><b style="width:' + pd + '%"></b></i></div>' +
+      '<button type="button" class="pg cg" data-act="meta"><span>Carga <b>' + t.l + (meta ? '/' + meta + '</b> - ' + pl + '%' : '</b> - fijar meta') + '</span><i><b style="width:' + pl + '%"></b></i></button>';
+  }
+  function fabItem(a, name, n) {
+    return '<button type="button" data-act="' + a + '"><span>' + name + '</span><b>' + n + '</b></button>';
+  }
+  function renderFab() {
+    var fb = $('fab'), fm = $('fabm'), sh = SH(), show = tab !== 'res', n;
+    if (!show) fabOpen = false;
+    fb.hidden = !show; fm.hidden = !(show && fabOpen);
+    if (!show) return;
+    n = sinceCut();
+    fb.className = 'fab' + (fabOpen ? ' open' : '');
+    fb.innerHTML = ico('add', 26) + (n ? '<i class="fb">' + n + '</i>' : '');
+    fm.innerHTML = fabItem('cut', 'Corte', n) + fabItem('tap', 'Tapaderas', (sh.hat || []).length) + fabItem('esp', 'Zaperas', (sh.esp || []).length) + fabItem('inc', 'Incidencia', (sh.inc || []).length);
+  }
+  function renderDock() {
+    var d = $('dock'), h = '', old = d.querySelector('.pal'), sl = old ? old.scrollLeft : 0, st = old ? old.scrollTop : 0, np;
+    if (tab === 'cap') h = palette(true); else if (tab === 'exp') h = palette(false);
+    d.innerHTML = h; d.hidden = !h;
+    if (document.body.classList) document.body.classList.toggle('hasdock', !!h);
+    np = d.querySelector('.pal');
+    if (np) { np.scrollLeft = sl; np.scrollTop = st; }
+    layoutVars();
   }
   function render() {
     var c = count(null);
     applyTheme();
     $('ttl').textContent = SH().name;
-    $('cnt').innerHTML = '<button type="button" class="cutb" data-act="cut">Corte<br><b>' + sinceCut() + '</b></button><span class="okc">Desc.<br><b>' + c.d + '</b>/' + c.p + '</span><span>Carg.<br><b>' + c.l + '</b></span>';
+    $('cnt').innerHTML = '<span class="okc">Desc.<br><b>' + c.d + '</b>/' + c.p + '</span><span>Carg.<br><b>' + c.l + '</b></span>';
     var navb = document.querySelectorAll('nav button');
     for (var i = 0; i < navb.length; i++) { navb[i].className = navb[i].getAttribute('data-tab') === tab ? 'on' : ''; }
     var r = tab === 'res';
     $('bays').hidden = r; $('tools').hidden = r; $('grid').hidden = r; $('res').hidden = !r;
-    if (r) { renderRes(); return; }
-    renderBays(); renderTools(); renderGrid();
+    renderProg();
+    if (r) { renderRes(); renderDock(); renderFab(); return; }
+    renderBays(); renderTools(); renderGrid(); renderFab();
   }
   function renderBays() {
-    var h = '', b = SH().bays;
-    for (var i = 0; i < b.length; i++) {
-      h += '<button type="button" class="bay' + (b[i].id === bay ? ' on' : '') + '" data-bay="' + esc(b[i].id) + '">' + esc(b[i].id) + '</button>';
+    var h = '', b = SH().bays, i, q, pc;
+    for (i = 0; i < b.length; i++) {
+      q = count(b[i].id); pc = q.p ? Math.round(q.d * 100 / q.p) : 0;
+      h += '<button type="button" class="bay' + (b[i].id === bay ? ' on' : '') + '" data-bay="' + esc(b[i].id) + '"><span>' + esc(b[i].id) + '</span>' + (q.p ? '<i class="bp"><b style="width:' + pc + '%"></b></i>' : '') + '</button>';
     }
     h += '<button type="button" class="bay" data-addbay="1">+ Bahía</button>';
     $('bays').innerHTML = h;
   }
   function palette(eraser) {
-    var h = '<div class="pal">';
-    if (eraser) h += '<button type="button" class="chip era' + (sel === '' ? ' on' : '') + '" data-code="">Borrar</button>';
-    for (var i = 0; i < S.codes.length; i++) {
-      var c = S.codes[i];
+    var h = '<div class="dtl">', i, c;
+    if (eraser) h += '<button type="button" class="ib' + (sel === '' && !editC ? ' on' : '') + '" data-code="" aria-label="Borrar">' + ico('era') + '</button>';
+    h += '<button type="button" class="ib" data-find="1" aria-label="Buscar código">' + ico('find') + '</button>' +
+      '<button type="button" class="ib" data-addcode="1" aria-label="Nuevo código">' + ico('add') + '</button>' +
+      '<button type="button" class="ib' + (editC ? ' on' : '') + '" data-editc="1" aria-label="Editar códigos">' + ico('edit') + '</button></div><div class="pal">';
+    for (i = 0; i < S.codes.length; i++) {
+      c = S.codes[i];
       if (tab === 'exp' && c.c === NA) continue;
       h += '<button type="button" class="chip' + (sel === c.c && !editC ? ' on' : '') + '" style="background:' + c.color + ';color:' + ink(c.color) + '" data-code="' + esc(c.c) + '">' + esc(c.c) + '</button>';
     }
-    h += '</div><div class="acts"><button type="button" class="mini" data-find="1">Buscar código</button>' +
-      '<button type="button" class="mini" data-addcode="1">+ Código</button>' +
-      '<button type="button" class="mini' + (editC ? ' on' : '') + '" data-editc="1">' + (editC ? 'Listo' : 'Editar') + '</button>' +
-      '</div>';
-    return h;
+    return h + '</div>';
   }
   function findList(q) {
     q = q.toUpperCase().trim();
@@ -527,10 +577,11 @@
   }
   function renderTools() {
     var h = '', c = count(bay || null);
-    if (tab === 'cap') h = '<p class="step">Paso 1: captura el plano</p>' + palette(true);
-    else if (tab === 'des') h = '<div class="stepbar"><p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p>' + incBtn() + '</div><div class="hbar">' + hatBtn() + espBtn() + '</div>';
-    else h = '<div class="stepbar"><p class="step">Paso 3: carga</p>' + incBtn() + '</div><div class="hbar">' + hatBtn() + espBtn() + '</div>' + palette(false);
+    if (tab === 'cap') h = '<p class="step">Paso 1: captura el plano</p>';
+    else if (tab === 'des') h = '<p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p>';
+    else h = '<p class="step">Paso 3: carga</p>';
     $('tools').innerHTML = h;
+    renderDock();
   }
   function tagHtml(M, k) {
     var m = M[k], t;
@@ -546,13 +597,13 @@
     }
     var M = tab === 'exp' ? sh.mx : sh.mk, R = rowLabels(cfg.rows), secs = [['SOBRE CUBIERTA', tierLabels(true, cfg.on)], ['BAJO CUBIERTA', tierLabels(false, cfg.un)]];
     var h = '<div class="g' + (cfg.rows > 12 ? ' sm' : '') + '" style="grid-template-columns:24px repeat(' + R.length + ',minmax(0,1fr))"><div></div>', i, j, s, k, v, t;
-    for (i = 0; i < R.length; i++) h += '<div class="ch">' + R[i] + '</div>';
+    for (i = 0; i < R.length; i++) h += '<div class="ch" data-col="' + R[i] + '">' + R[i] + '</div>';
     for (s = 0; s < 2; s++) {
       if (!secs[s][1].length) continue;
       h += '<div class="sec">' + secs[s][0] + '</div>';
       for (j = 0; j < secs[s][1].length; j++) {
         t = secs[s][1][j];
-        h += '<div class="lb">' + t + '</div>';
+        h += '<div class="lb" data-tier="' + t + '">' + t + '</div>';
         for (i = 0; i < R.length; i++) {
           k = bay + '|' + R[i] + '|' + t;
           v = tab === 'exp' ? sh.exp[k] : sh.imp[k];
@@ -575,6 +626,20 @@
     h += '</div><button type="button" class="btn blk" data-editcells="1">Editar celdas de la bahía ' + esc(bay) + '</button>' +
       '<button type="button" class="btn blk" data-delbay="1">Eliminar bahía ' + esc(bay) + '</button>';
     $('grid').innerHTML = h;
+    if (hlK) hlOn(hlK);
+  }
+  function hlOff() {
+    var a = $('grid').querySelectorAll('.hl, .hlh'), i;
+    for (i = 0; i < a.length; i++) a[i].classList.remove('hl', 'hlh');
+  }
+  function hlOn(k) {
+    var p = k.split('|'), g = $('grid'), a, i, q;
+    hlOff();
+    a = g.querySelectorAll('[data-k]');
+    for (i = 0; i < a.length; i++) { q = a[i].getAttribute('data-k').split('|'); if (q[1] === p[1] || q[2] === p[2]) a[i].classList.add('hl'); }
+    a = g.querySelectorAll('.ch, .lb');
+    for (i = 0; i < a.length; i++) { if (a[i].getAttribute('data-col') === p[1] || a[i].getAttribute('data-tier') === p[2]) a[i].classList.add('hlh'); }
+    hlK = k;
   }
   function renderRes() {
     var t = count(null), h = '';
@@ -953,7 +1018,7 @@
       for (k in sh.imp) { if (sh.imp[k] === NA || !sh.done[k]) { ni[k] = sh.imp[k]; if (sh.mk[k]) nm[k] = sh.mk[k]; } }
       for (k in sh.exp) { ni[k] = sh.exp[k]; if (sh.mx[k]) nm[k] = sh.mx[k]; else delete nm[k]; }
     }
-    sh.imp = ni; sh.mk = nm; sh.done = {}; sh.exp = {}; sh.mx = {}; sh.log = []; sh.cuts = []; sh.hat = []; sh.esp = []; sh.inc = [];
+    sh.imp = ni; sh.mk = nm; sh.done = {}; sh.exp = {}; sh.mx = {}; sh.log = []; sh.cuts = []; sh.hat = []; sh.esp = []; sh.meta = 0; sh.inc = [];
     n = 0; for (k in ni) { if (ni[k] !== NA) n++; }
     tab = 'cap'; save(); render();
     toast(w === 'keep' ? 'Plano nuevo: ' + n + ' contenedores a bordo' : 'Buque listo para una operación nueva');
@@ -1049,6 +1114,12 @@
       window.NativeHaptics('prueba').then(function (r) { toast(r === 'ok' ? 'Vibración enviada' : r); });
     } else if (a === 'ships') shipsModal();
     else if (a === 'name') renameShip();
+    else if (a === 'meta') {
+      ask('Meta de carga', 'Cuántos contenedores vas a cargar (déjalo vacío para quitar la meta)', SH().meta ? String(SH().meta) : '', function (v) {
+        var n = parseInt(v.replace(/\D/g, ''), 10) || 0;
+        SH().meta = Math.min(n, 99999); save(); render();
+      });
+    }
     else if (a === 'dep') depurar();
     else if (a === 'wipe') {
       sure('Borrar todo', 'Se borrarán todos los buques, bahías, planes y cargas. No se puede deshacer.', 'Borrar', function () {
@@ -1065,17 +1136,23 @@
     }
     return null;
   }
-  var lpT = null, lpF = false;
+  var lpT = null, lpF = false, lpX = 0, lpY = 0;
   function lpCancel() { clearTimeout(lpT); }
+  function hlEnd() { clearTimeout(hlT); hlT = setTimeout(function () { hlK = null; hlOff(); }, 900); }
   document.addEventListener('pointerdown', function (e) {
     lpF = false; clearTimeout(lpT);
     var el = up(e.target, 'data-k');
     if (!el || !$('modal').hidden) return;
     var k = el.getAttribute('data-k');
+    clearTimeout(hlT); hlOn(k);
+    lpX = e.clientX; lpY = e.clientY;
     lpT = setTimeout(function () { lpF = true; vib('aviso'); cellDetails(k); }, 550);
   });
-  document.addEventListener('pointerup', lpCancel);
-  document.addEventListener('pointercancel', lpCancel);
+  document.addEventListener('pointermove', function (e) {
+    if (lpT && (Math.abs(e.clientX - lpX) > 12 || Math.abs(e.clientY - lpY) > 12)) clearTimeout(lpT);
+  });
+  document.addEventListener('pointerup', function () { lpCancel(); if (hlK) hlEnd(); });
+  document.addEventListener('pointercancel', function () { lpCancel(); if (hlK) hlEnd(); });
   document.addEventListener('scroll', lpCancel, true);
   document.addEventListener('contextmenu', function (e) {
     var t = e.target;
@@ -1154,24 +1231,26 @@
     vib('suave');
   }
   function moveBarDrag(x, y, tick) {
-    var pal = $('tools').querySelector('.pal'), pr, chips, i, c, r, ref = null;
+    var pal = $('dock').querySelector('.pal'), pr, chips, i, c, r, ref = null, wrap;
     dgb.x = x; dgb.y = y;
     dgb.cl.style.left = (x - dgb.ox) + 'px'; dgb.cl.style.top = (y - dgb.oy) + 'px';
     if (!pal) return;
     pr = pal.getBoundingClientRect();
-    if (x < pr.left + 40) pal.scrollLeft -= 12; else if (x > pr.right - 40) pal.scrollLeft += 12;
+    wrap = window.getComputedStyle(pal).flexWrap !== 'nowrap';
+    if (wrap) { if (y < pr.top + 40) pal.scrollTop -= 12; else if (y > pr.bottom - 40) pal.scrollTop += 12; }
+    else if (x < pr.left + 40) pal.scrollLeft -= 12; else if (x > pr.right - 40) pal.scrollLeft += 12;
     chips = pal.querySelectorAll('[data-code]');
     for (i = 0; i < chips.length; i++) {
       c = chips[i];
       if (c === dgb.chip || !c.getAttribute('data-code')) continue;
       r = c.getBoundingClientRect();
-      if (x < (r.left + r.right) / 2) { ref = c; break; }
+      if (wrap ? (y < r.top || (y <= r.bottom && x < (r.left + r.right) / 2)) : x < (r.left + r.right) / 2) { ref = c; break; }
     }
     if (ref) { if (dgb.chip.nextSibling !== ref) pal.insertBefore(dgb.chip, ref); }
     else if (pal.lastChild !== dgb.chip) pal.appendChild(dgb.chip);
   }
   function endBarDrag() {
-    var d = dgb, pal = $('tools').querySelector('.pal'), chips, order = [], i;
+    var d = dgb, pal = $('dock').querySelector('.pal'), chips, order = [], i;
     dgb = null;
     clearInterval(d.iv);
     if (d.cl.parentNode) d.cl.parentNode.removeChild(d.cl);
@@ -1191,7 +1270,7 @@
     if (m.hidden) {
       el = up(e.target, 'data-code');
       if (!el || !el.getAttribute('data-code') || tab === 'res') return;
-      pal = $('tools').querySelector('.pal');
+      pal = $('dock').querySelector('.pal');
       if (!pal || !pal.contains(el)) return;
       dgS = { x: t.clientX, y: t.clientY, el: el, bar: true };
     } else {
@@ -1278,6 +1357,10 @@
       }
       return;
     }
+    if (up(e.target, 'data-fab')) { fabOpen = !fabOpen; renderFab(); return; }
+    var inFab = up(e.target, 'data-fabm');
+    if (fabOpen) { fabOpen = false; renderFab(); }
+    if (inFab && (el = up(e.target, 'data-act'))) { act(el.getAttribute('data-act')); return; }
     if ((el = up(e.target, 'data-k'))) { if (lpF) { lpF = false; return; } tapCell(el.getAttribute('data-k')); return; }
     if ((el = up(e.target, 'data-tab'))) {
       tab = el.getAttribute('data-tab');
@@ -1285,7 +1368,12 @@
       if (tab !== 'cap' && (!sel || (tab === 'exp' && sel === NA))) sel = firstReal();
       render(); return;
     }
-    if ((el = up(e.target, 'data-bay'))) { bay = el.getAttribute('data-bay'); render(); return; }
+    if ((el = up(e.target, 'data-bay'))) {
+      bay = el.getAttribute('data-bay'); render();
+      var onb = $('bays').querySelector('.bay.on');
+      if (onb && onb.scrollIntoView) onb.scrollIntoView({ inline: 'center', block: 'nearest' });
+      return;
+    }
     if (up(e.target, 'data-addbay')) { addBay(); return; }
     if (up(e.target, 'data-editcells')) { editCells(); return; }
     if ((el = up(e.target, 'data-code'))) {
@@ -1296,7 +1384,7 @@
     }
     if (up(e.target, 'data-addcode')) { codeModal(null); return; }
     if (up(e.target, 'data-find')) { findModal(); return; }
-    if (up(e.target, 'data-editc')) { editC = !editC; render(); return; }
+    if (up(e.target, 'data-editc')) { editC = !editC; render(); if (editC) toast('Toca un código para editarlo'); return; }
     if (up(e.target, 'data-delbay')) {
       sure('Eliminar bahía ' + bay, 'Se borra su plan y sus cargas.', 'Eliminar', function () {
         var sh = SH(), k, p = bay + '|';
@@ -1315,6 +1403,30 @@
     this.value = '';
   });
 
+  function goBay(d) {
+    var b = SH().bays, i, n, on, g = $('grid');
+    for (i = 0; i < b.length; i++) { if (b[i].id === bay) break; }
+    n = i + d;
+    if (!b.length || i >= b.length || n < 0 || n >= b.length) return;
+    bay = b[n].id; vib('suave'); render();
+    g.className = d > 0 ? 'slr' : 'sll';
+    setTimeout(function () { g.className = ''; }, 240);
+    on = $('bays').querySelector('.bay.on');
+    if (on && on.scrollIntoView) on.scrollIntoView({ inline: 'center', block: 'nearest' });
+  }
+  function initSwipe() {
+    var g = $('grid'), x0 = null, y0 = 0, t0 = 0;
+    g.addEventListener('touchstart', function (e) {
+      if (e.touches.length !== 1 || !$('modal').hidden || dg || dgb) { x0 = null; return; }
+      x0 = e.touches[0].clientX; y0 = e.touches[0].clientY; t0 = Date.now();
+    }, { passive: true });
+    g.addEventListener('touchend', function (e) {
+      if (x0 === null || !e.changedTouches.length) return;
+      var dx = e.changedTouches[0].clientX - x0, dy = e.changedTouches[0].clientY - y0;
+      x0 = null;
+      if (Math.abs(dx) > 70 && Math.abs(dx) > Math.abs(dy) * 2 && Date.now() - t0 < 700) goBay(dx < 0 ? 1 : -1);
+    }, { passive: true });
+  }
   function decorateNav() {
     var I = {
       cap: '<path d="M4 4h7v7H4zM13 4h7v7h-7zM4 13h7v7H4zM13 13h7v7h-7z"/>',
@@ -1329,6 +1441,9 @@
   }
   load();
   decorateNav();
+  buildChrome();
+  initSwipe();
+  window.addEventListener('resize', function () { layoutVars(); });
   render();
   window.__bc = { addPhoto: addPhoto };
   window.__appListo = true;

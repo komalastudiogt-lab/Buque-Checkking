@@ -860,13 +860,28 @@
       else if (post.p > 0 && post.d === post.p && pre.d < pre.p) { toast('Bahía ' + bay + ' completa'); vib('exito'); }
     }
   }
+  function whenLine(k, ex, sh) {
+    var a = ex ? 'C' : (sh.done[k] ? 'D' : ''), t, w;
+    if (!a) return '';
+    t = moveTime(k, a);
+    w = a === 'C' ? 'Cargado' : 'Descargado';
+    return '<p class="when">' + w + ': ' + (t ? '<b>' + timeLabel(t) + '</b>' : 'sin hora (se marcó antes de esta versión)') + '</p>';
+  }
+  function moveTime(k, a) {
+    var l = SH().log || [], i;
+    for (i = l.length - 1; i >= 0; i--) { if (l[i].a === a && l[i].k === k) return l[i].t; }
+    return 0;
+  }
+  function timeLabel(t) {
+    return new Date(t).toDateString() === new Date().toDateString() ? hh(t) : hhd(t);
+  }
   function cellDetails(k) {
     var sh = SH(), ex = tab === 'exp', has = ex ? sh.exp[k] : sh.imp[k];
     if (tab === 'res') return;
     if (!has) { toast('Primero coloca un contenedor en la celda'); return; }
     var M = ex ? sh.mx : sh.mk, cur = M[k] || { t: '', n: '', p: [] }, v = { t: cur.t, p: (cur.p || []).slice() }, p = k.split('|'), g = '', a;
     for (a in TAGS) { g += '<button type="button" class="tgb' + (v.t.indexOf(a) >= 0 ? ' on' : '') + '" data-tg="' + a + '">' + TAGS[a] + '</button>'; }
-    modal('Bahía ' + p[0] + ' - celda ' + p[1] + '-' + p[2], '<p>Contenedor ' + esc(has) + '</p><div class="tgs">' + g + '</div><input type="text" id="mi" maxlength="30" placeholder="Nota o número de contenedor" value="' + esc(cur.n) + '"><div class="lbl">Fotos</div><div class="phs" id="phs"></div><div class="acts"><button type="button" class="mini" data-ph="cam">Tomar foto</button><button type="button" class="mini" data-ph="gal">De la galería</button></div>', [
+    modal('Bahía ' + p[0] + ' - celda ' + p[1] + '-' + p[2], '<p>Contenedor ' + esc(has) + '</p>' + whenLine(k, ex, sh) + '<div class="tgs">' + g + '</div><input type="text" id="mi" maxlength="30" placeholder="Nota o número de contenedor" value="' + esc(cur.n) + '"><div class="lbl">Fotos</div><div class="phs" id="phs"></div><div class="acts"><button type="button" class="mini" data-ph="cam">Tomar foto</button><button type="button" class="mini" data-ph="gal">De la galería</button></div>', [
       { t: 'Cancelar' },
       { t: 'Guardar', cls: 'pri', fn: function () {
         var t = tagStr(v.t), n = $('mi').value.trim().slice(0, 30);

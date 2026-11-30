@@ -90,6 +90,35 @@ jobs:
 
           # Permiso de vibración (se concede solo al instalar, no pide autorización)
           grep -q "android.permission.VIBRATE" android/app/src/main/AndroidManifest.xml || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.VIBRATE" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
+          # Pantalla siempre encendida: puente nativo sin plugins (window.AndroidKeepAwake.set(true/false))
+          MA=$(find android/app/src/main/java -name MainActivity.java | head -1)
+          PKG=$(grep -m1 "^package" "$MA" | sed 's/package \(.*\);/\1/')
+          cat << EOF > "$MA"
+          package $PKG;
+
+          import android.os.Bundle;
+          import android.view.WindowManager;
+          import android.webkit.JavascriptInterface;
+          import com.getcapacitor.BridgeActivity;
+
+          public class MainActivity extends BridgeActivity {
+            @Override
+            public void onCreate(Bundle savedInstanceState) {
+              super.onCreate(savedInstanceState);
+              getBridge().getWebView().addJavascriptInterface(new Object() {
+                @JavascriptInterface
+                public void set(final boolean on) {
+                  runOnUiThread(new Runnable() {
+                    public void run() {
+                      if (on) getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                      else getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+                    }
+                  });
+                }
+              }, "AndroidKeepAwake");
+            }
+          }
+          EOF
           # Permiso de cámara (para el botón Tomar foto de las marcas)
           grep -q "android.permission.CAMERA" android/app/src/main/AndroidManifest.xml || sed -i 's#</manifest>#    <uses-permission android:name="android.permission.CAMERA" />\n</manifest>#' android/app/src/main/AndroidManifest.xml
 

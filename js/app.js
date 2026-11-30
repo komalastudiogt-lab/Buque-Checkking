@@ -8,7 +8,7 @@
   var tab = 'cap', bay = null, sel = '', tt = null;
 
   function mkShip(name) {
-    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [], inc: [], meta: 0 };
+    return { id: 's' + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), name: name, bays: [], imp: {}, done: {}, exp: {}, log: [], mk: {}, mx: {}, cuts: [], hat: [], esp: [], inc: [], meta: 0, notes: '', hist: [] };
   }
   function defaults() {
     var sh = mkShip('Mi buque');
@@ -227,6 +227,25 @@
       if (q && isFinite(q.from) && isFinite(q.to) && q.from > 0 && q.to > 0) sh.cuts.push({ from: +q.from, to: +q.to, d: lim(q.d, 0, 99999, 0), c: lim(q.c, 0, 99999, 0), h: lim(q.h, 0, 99999, 0), e: lim(q.e, 0, 99999, 0) });
     }
     sh.meta = lim(x.meta, 0, 99999, 0);
+    sh.notes = typeof x.notes === 'string' ? x.notes.slice(0, 3000) : '';
+    var hs = Array.isArray(x.hist) ? x.hist : [], hv, hi, hc, hj;
+    for (i = 0; i < hs.length && sh.hist.length < 60; i++) {
+      hv = hs[i];
+      if (!hv || typeof hv !== 'object' || !(hv.t > 0)) continue;
+      hc = [];
+      for (hj = 0; Array.isArray(hv.cuts) && hj < hv.cuts.length && hj < 100; hj++) {
+        hi = hv.cuts[hj];
+        if (hi && isFinite(hi.from) && isFinite(hi.to)) hc.push({ from: +hi.from, to: +hi.to, d: lim(hi.d, 0, 99999, 0), c: lim(hi.c, 0, 99999, 0), h: lim(hi.h, 0, 99999, 0), e: lim(hi.e, 0, 99999, 0) });
+      }
+      sh.hist.push({
+        t: +hv.t, from: +hv.from > 0 ? +hv.from : +hv.t, to: +hv.to > 0 ? +hv.to : +hv.t,
+        plan: lim(hv.plan, 0, 99999, 0), d: lim(hv.d, 0, 99999, 0), l: lim(hv.l, 0, 99999, 0), bays: lim(hv.bays, 0, 999, 0),
+        hat: lim(hv.hat, 0, 99999, 0), hp: { B: lim(hv.hp && hv.hp.B, 0, 99999, 0), C: lim(hv.hp && hv.hp.C, 0, 99999, 0), E: lim(hv.hp && hv.hp.E, 0, 99999, 0) },
+        esp: lim(hv.esp, 0, 99999, 0),
+        inc: (Array.isArray(hv.inc) ? hv.inc : []).filter(function (q) { return q && typeof q.r === 'string'; }).slice(0, 30).map(function (q) { return { r: q.r.slice(0, 40), n: lim(q.n, 0, 99999, 0) }; }),
+        cuts: hc, notes: typeof hv.notes === 'string' ? hv.notes.slice(0, 3000) : ''
+      });
+    }
     var hl = Array.isArray(x.hat) ? x.hat : [], hq;
     for (i = 0; i < hl.length && sh.hat.length < 2000; i++) {
       hq = hl[i];
@@ -264,6 +283,7 @@
     r.theme = (o.theme === 'light' || o.theme === 'oled') ? o.theme : 'dark';
     r.accent = ACC[o.accent] ? o.accent : 'amber';
     r.fs = FS[o.fs] ? o.fs : 'md';
+    r.awake = o.awake === true;
     var cs = [];
     for (i = 0; i < o.codes.length; i++) {
       var c = o.codes[i];
@@ -342,6 +362,17 @@
   }
 
   /* ---------- Dibujo ---------- */
+  var wl = null;
+  function applyAwake() {
+    try {
+      if (window.AndroidKeepAwake && window.AndroidKeepAwake.set) { window.AndroidKeepAwake.set(!!S.awake); return; }
+      if (navigator.wakeLock) {
+        if (S.awake) {
+          if (!wl) navigator.wakeLock.request('screen').then(function (l) { wl = l; l.addEventListener('release', function () { wl = null; }); }).catch(function () {});
+        } else if (wl) { wl.release(); wl = null; }
+      }
+    } catch (e) {}
+  }
   function applyTheme() {
     var b = document.body, light = S.theme === 'light', ac = ACC[S.accent] || ACC.amber, hx = light ? ac.l : ac.d;
     if (b.classList) { b.classList.toggle('light', light); b.classList.toggle('oled', S.theme === 'oled'); }
@@ -646,7 +677,7 @@
         }
       }
     }
-    h += '</div><div class="brow"><button type="button" class="mini" data-editcells="1">Editar celdas</button><button type="button" class="mini dng" data-delbay="1">Eliminar bahía</button></div>';
+    h += '</div><div class="brow"><button type="button" class="mini" data-editcells="1">Editar celdas</button><button type="button" class="mini dng" data-delbay="1">Eliminar bahía</button></div><button type="button" class="btn blk imgb" data-act="img">Compartir imagen de la bahía</button>';
     $('grid').innerHTML = h;
     (function () {
       var hz = R.indexOf('00') >= 0, cs = $('grid').querySelectorAll('[data-k]'), hs = $('grid').querySelectorAll('.ch'), z, q, pe;
@@ -688,14 +719,17 @@
     var t = count(null), h = '';
     h += '<div class="card"><h4>Totales - ' + esc(SH().name) + '</h4><div class="big"><div><b>' + t.p + '</b>Plan</div><div><b>' + t.d + '</b>Descargados</div><div><b>' + (t.p - t.d) + '</b>Pendientes</div><div><b>' + t.l + '</b>Cargados</div></div>';
     h += '<p class="hint">Movimientos totales: <b>' + (t.d + t.l) + '</b>' + (t.na ? ' - Contenedores N/A (no se mueven): <b>' + t.na + '</b>' : '') + ((SH().hat || []).length ? ' - Tapaderas: <b>' + SH().hat.length + '</b>' : '') + ((SH().esp || []).length ? ' - Zaperas: <b>' + SH().esp.length + '</b>' : '') + '</p></div>';
-    h += chartCard() + cutsCard() + hatCard() + incCard() + marksCard();
+    h += chartCard() + cutsCard() + hatCard() + incCard() + notesCard() + marksCard();
     h += '<div class="card"><h4>Por bahía</h4>' + tabla() + '</div>';
+    h += histCard();
     h += '<div class="card"><h4>Archivos</h4><button type="button" class="btn pri blk" data-act="pdf">Compartir resumen en PDF</button>' +
+      '<button type="button" class="btn blk" data-act="img">Compartir imagen de las bahías</button>' +
       '<button type="button" class="btn blk" data-act="bak">Guardar respaldo (JSON)</button>' +
       '<button type="button" class="btn blk" data-act="res">Restaurar respaldo</button></div>';
     h += '<div class="card"><h4>Ajustes</h4><div class="lbl">Tema</div><div class="seg2">' + [['dark', 'Oscuro'], ['oled', 'Negro'], ['light', 'Claro']].map(function (q) { return '<button type="button" data-theme="' + q[0] + '"' + (S.theme === q[0] ? ' class="on"' : '') + '>' + q[1] + '</button>'; }).join('') + '</div>' +
       '<div class="lbl">Color de acento</div><div class="accs">' + Object.keys(ACC).map(function (q) { return '<button type="button" class="acb' + (S.accent === q ? ' on' : '') + '" style="background:' + (S.theme === 'light' ? ACC[q].l : ACC[q].d) + '" data-acc="' + q + '" aria-label="' + ACC[q].n + '"></button>'; }).join('') + '</div>' +
       '<div class="lbl">Tamaño de texto</div><div class="seg2">' + [['sm', 'Pequeño'], ['md', 'Normal'], ['lg', 'Grande']].map(function (q) { return '<button type="button" data-fs="' + q[0] + '"' + (S.fs === q[0] ? ' class="on"' : '') + '>' + q[1] + '</button>'; }).join('') + '</div>' +
+      '<div class="row"><span>Mantener pantalla encendida</span><button type="button" class="sw' + (S.awake ? ' on' : '') + '" data-act="awake" aria-label="Pantalla encendida"></button></div><p class="hint">Evita que el teléfono se apague mientras trabajas. Gasta más batería.</p>' +
       '<div class="row"><span>Vibrar al marcar</span><button type="button" class="sw' + (S.vib ? ' on' : '') + '" data-act="vib" aria-label="Vibración"></button></div>' +
       '<button type="button" class="btn blk" data-act="vtest">Probar vibración</button>' +
       '<button type="button" class="btn blk" data-act="ships">Cambiar o agregar buque</button>' +
@@ -707,6 +741,10 @@
       'Mantén presionada una celda con contenedor para marcas, notas y fotos. Mantén presionado un código y arrástralo para moverlo de lugar.</p></div>';
     $('res').innerHTML = h;
   }
+  function notesCard() {
+    return '<div class="card"><h4>Notas del turno</h4><textarea id="notes" class="ta" maxlength="3000" placeholder="Observaciones del turno...">' + esc(SH().notes || '') + '</textarea><p class="hint">Se guardan solas, salen en el PDF y se archivan al depurar el buque.</p></div>';
+  }
+  var nT = null;
   function hhd(t) { var d = new Date(t); return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + ' ' + hh(t); }
   function period(a, b) {
     var x = new Date(a), y = new Date(b);
@@ -1073,13 +1111,59 @@
   }
   function depurar() {
     var sh = SH(), c = count(null);
-    modal('Depurar ' + sh.name, '<p>Conserva el buque, sus bahías y la configuración de celdas. Operación actual: ' + c.p + ' en plano, ' + c.d + ' descargados, ' + c.l + ' cargados.</p>' +
+    modal('Depurar ' + sh.name, '<p>Conserva el buque, sus bahías y la configuración de celdas. Operación actual: ' + c.p + ' en plano, ' + c.d + ' descargados, ' + c.l + ' cargados. Se archiva un resumen en el historial.</p>' +
       '<button type="button" class="btn blk" data-dep="all">Empezar de cero (borrar plano, descargas, cargas, marcas y cortes)</button>' +
       '<button type="button" class="btn blk" data-dep="keep">Dejar lo que sigue a bordo como plano nuevo (lo no descargado y lo cargado)</button>',
       [{ t: 'Cancelar' }]);
   }
+  function archiveOp(w) {
+    var sh = SH(), t = count(null), l = sh.log || [], i, from = 0, to = 0, by = {}, inc = [], hp = { B: 0, C: 0, E: 0 }, all, ts;
+    if (!(t.d + t.l + (sh.hat || []).length + (sh.esp || []).length + (sh.inc || []).length)) return false;
+    all = l.concat(sh.hat || [], sh.esp || [], sh.inc || []);
+    for (i = 0; i < all.length; i++) { ts = all[i].t; if (ts > 0) { if (!from || ts < from) from = ts; if (ts > to) to = ts; } }
+    for (i = 0; i < (sh.cuts || []).length; i++) { if (!from || sh.cuts[i].from < from) from = sh.cuts[i].from; if (sh.cuts[i].to > to) to = sh.cuts[i].to; }
+    for (i = 0; i < (sh.inc || []).length; i++) { by[sh.inc[i].r] = (by[sh.inc[i].r] || 0) + 1; }
+    for (i in by) inc.push({ r: i, n: by[i] });
+    for (i = 0; i < (sh.hat || []).length; i++) { if (sh.hat[i].p) hp[sh.hat[i].p]++; }
+    if (!sh.hist) sh.hist = [];
+    sh.hist.unshift({
+      t: Date.now(), from: from || Date.now(), to: to || Date.now(), plan: t.p, d: t.d, l: t.l, bays: sh.bays.length,
+      hat: (sh.hat || []).length, hp: hp, esp: (sh.esp || []).length, inc: inc,
+      cuts: (sh.cuts || []).slice(-100).map(function (c) { return { from: c.from, to: c.to, d: c.d, c: c.c, h: c.h || 0, e: c.e || 0 }; }),
+      notes: sh.notes || ''
+    });
+    if (sh.hist.length > 60) sh.hist.length = 60;
+    return true;
+  }
+  function histCard() {
+    var h = SH().hist || [], i, e, s = '';
+    if (!h.length) return '<div class="card"><h4>Historial de operaciones</h4><p class="hint">Al depurar el buque se archiva aquí un resumen de la operación: totales, cortes, tapaderas, zaperas, incidencias y notas.</p></div>';
+    for (i = 0; i < h.length; i++) {
+      e = h[i];
+      s += '<button type="button" class="hrow" data-hist="' + i + '"><span class="hp">' + period(e.from, e.to) + '</span><span class="hs">Desc. ' + e.d + ' - Carg. ' + e.l + '</span><span class="hs">Tapaderas ' + e.hat + ' - Zaperas ' + e.esp + ' - Incid. ' + e.inc.reduce(function (a, q) { return a + q.n; }, 0) + '</span></button>';
+    }
+    return '<div class="card"><h4>Historial de operaciones</h4>' + s + '</div>';
+  }
+  function histModal(i) {
+    var e = (SH().hist || [])[i], h, ct, cs, k, tot = 0;
+    if (!e) return;
+    h = '<p>' + period(e.from, e.to) + ' - ' + e.bays + (e.bays === 1 ? ' bahía' : ' bahías') + '</p><div class="big"><div><b>' + e.plan + '</b>Plan</div><div><b>' + e.d + '</b>Descargados</div><div><b>' + e.l + '</b>Cargados</div></div>';
+    if (e.cuts.length) {
+      ct = '<table class="t2"><tr><th>Periodo</th><th>Mov.</th><th>Desc.</th><th>Carg.</th><th>Tapa.</th><th>Zap.</th></tr>';
+      for (k = 0; k < e.cuts.length; k++) { cs = e.cuts[k]; tot += cutN(cs); ct += '<tr><td>' + period(cs.from, cs.to) + '</td><td><b>' + cutN(cs) + '</b></td><td>' + cs.d + '</td><td>' + cs.c + '</td><td>' + cs.h + '</td><td>' + cs.e + '</td></tr>'; }
+      h += '<div class="lbl">Cortes</div>' + ct + '</table>';
+    }
+    h += '<div class="lbl">Tapaderas</div><p>' + e.hat + ' (Babor ' + e.hp.B + ', Centro ' + e.hp.C + ', Estribor ' + e.hp.E + ')</p><div class="lbl">Zaperas</div><p>' + e.esp + '</p>';
+    if (e.inc.length) h += '<div class="lbl">Incidencias</div><p>' + e.inc.map(function (q) { return esc(q.r) + ': ' + q.n; }).join(' - ') + '</p>';
+    if (e.notes) h += '<div class="lbl">Notas del turno</div><p style="white-space:pre-wrap;color:var(--tx)">' + esc(e.notes) + '</p>';
+    modal('Operación archivada', h, [{ t: 'Cerrar' }, { t: 'Eliminar', cls: 'dan', fn: function () {
+      sure('Eliminar del historial', 'Se borra este registro archivado. No se puede deshacer.', 'Eliminar', function () { SH().hist.splice(i, 1); save(); render(); });
+      return false;
+    } }]);
+  }
   function doDepurar(w) {
-    var sh = SH(), k, ni = {}, nm = {}, n;
+    var sh = SH(), k, ni = {}, nm = {}, n, arch = archiveOp(w);
+    sh.notes = '';
     if (w === 'keep') {
       for (k in sh.imp) { if (sh.imp[k] === NA || !sh.done[k]) { ni[k] = sh.imp[k]; if (sh.mk[k]) nm[k] = sh.mk[k]; } }
       for (k in sh.exp) { ni[k] = sh.exp[k]; if (sh.mx[k]) nm[k] = sh.mx[k]; else delete nm[k]; }
@@ -1087,7 +1171,7 @@
     sh.imp = ni; sh.mk = nm; sh.done = {}; sh.exp = {}; sh.mx = {}; sh.log = []; sh.cuts = []; sh.hat = []; sh.esp = []; sh.meta = 0; sh.inc = [];
     n = 0; for (k in ni) { if (ni[k] !== NA) n++; }
     tab = 'cap'; save(); render();
-    toast(w === 'keep' ? 'Plano nuevo: ' + n + ' contenedores a bordo' : 'Buque listo para una operación nueva');
+    toast((w === 'keep' ? 'Plano nuevo: ' + n + ' contenedores a bordo' : 'Buque listo para una operación nueva') + (arch ? '. Operación archivada en el historial' : ''));
   }
   function newShip() {
     ask('Nuevo buque', 'Nombre del buque', '', function (v) {
@@ -1112,6 +1196,100 @@
     });
   }
   /* ---------- Archivos ---------- */
+  function cssv(n, d) { var v = ''; try { v = getComputedStyle(document.body).getPropertyValue(n).trim(); } catch (e) {} return v || d; }
+  function rr(c, x, y, w, h, r) {
+    c.beginPath(); c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
+  }
+  function imgLayout(cfg, W) {
+    var cols = cfg.rows, labW = 60, gap = 6, cw = Math.min(76, Math.floor((W - 80 - labW) / cols)), rowsN = cfg.on + cfg.un;
+    return { cols: cols, labW: labW, gap: gap, cw: cw, h: 70 + 66 + (cfg.on ? 44 : 0) + (cfg.un ? 44 : 0) + rowsN * (cw + gap) + 30 };
+  }
+  function drawBayImg(c, id, y, W, mode, C) {
+    var cfg = bcfg(id), sh = SH(), L = imgLayout(cfg, W), R = rowLabels(cfg.rows), M = mode === 'exp' ? sh.mx : sh.mk, x0 = 40 + L.labW, i, j, s, k, v, T, x, yy, done, n = count(id), txt;
+    c.textBaseline = 'middle';
+    c.fillStyle = C.tx; c.font = 'bold 40px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText('Bahía ' + id, 40, y + 30);
+    txt = mode === 'exp' ? 'Cargados ' + n.l : 'Descargados ' + n.d + '/' + n.p + (n.p ? ' - ' + Math.round(n.d * 100 / n.p) + '%' : '');
+    c.fillStyle = C.mu; c.font = '28px system-ui, sans-serif'; c.textAlign = 'right'; c.fillText(txt, W - 40, y + 30);
+    c.fillStyle = C.bd; rr(c, 40, y + 56, W - 80, 10, 5); c.fill();
+    if (mode !== 'exp' && n.p) { c.fillStyle = '#4cd97b'; rr(c, 40, y + 56, Math.max(10, (W - 80) * n.d / n.p), 10, 5); c.fill(); }
+    yy = y + 88;
+    c.font = '20px system-ui, sans-serif'; c.textAlign = 'center';
+    for (i = 0; i < R.length; i++) { c.fillStyle = R[i] === '00' ? C.ac : C.mu; c.fillText(R[i], x0 + i * L.cw + L.cw / 2, yy + 22); }
+    c.fillStyle = C.mu; c.font = 'bold 18px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText('BABOR', x0, yy + 2); c.textAlign = 'right'; c.fillText('ESTRIBOR', x0 + R.length * L.cw, yy + 2);
+    if (R.indexOf('00') >= 0) { c.fillStyle = C.ac; c.textAlign = 'center'; c.fillText('CRUJÍA', x0 + R.indexOf('00') * L.cw + L.cw / 2, yy + 2); }
+    yy += 44;
+    [['SOBRE CUBIERTA', tierLabels(true, cfg.on)], ['BAJO CUBIERTA', tierLabels(false, cfg.un)]].forEach(function (sec) {
+      if (!sec[1].length) return;
+      c.fillStyle = C.ac; c.font = 'bold 22px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText(sec[0], 40, yy + 16); yy += 40;
+      for (j = 0; j < sec[1].length; j++) {
+        T = sec[1][j];
+        c.fillStyle = C.mu; c.font = '20px system-ui, sans-serif'; c.textAlign = 'right'; c.fillText(T, 40 + L.labW - 12, yy + L.cw / 2);
+        for (i = 0; i < R.length; i++) {
+          k = id + '|' + R[i] + '|' + T; x = x0 + i * L.cw;
+          v = mode === 'exp' ? sh.exp[k] : sh.imp[k]; done = mode !== 'exp' && sh.done[k];
+          if (!v) {
+            c.strokeStyle = C.bd; c.lineWidth = 2; rr(c, x + 1, yy + 1, L.cw - L.gap - 2, L.cw - L.gap - 2, 8); c.stroke();
+            if (mode === 'exp' && sh.imp[k] && !sh.done[k]) { c.globalAlpha = 0.35; c.fillStyle = col(sh.imp[k]); rr(c, x + 1, yy + 1, L.cw - L.gap - 2, L.cw - L.gap - 2, 8); c.fill(); c.globalAlpha = 1; }
+            continue;
+          }
+          s = L.cw - L.gap;
+          if (done) {
+            c.fillStyle = C.sf; rr(c, x + 1, yy + 1, s - 2, s - 2, 8); c.fill();
+            c.strokeStyle = col(v); c.lineWidth = 4; rr(c, x + 2, yy + 2, s - 4, s - 4, 8); c.stroke();
+            c.beginPath(); c.moveTo(x + s * 0.28, yy + s * 0.52); c.lineTo(x + s * 0.44, yy + s * 0.68); c.lineTo(x + s * 0.74, yy + s * 0.32); c.stroke();
+          } else {
+            c.fillStyle = col(v); rr(c, x + 1, yy + 1, s - 2, s - 2, 8); c.fill();
+            c.fillStyle = ink(col(v)); c.font = 'bold ' + (v.length > 2 ? 20 : 24) + 'px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(v, x + s / 2, yy + s / 2 + 1);
+          }
+          if (M[k]) {
+            var mt = M[k].t + (M[k].n ? '*' : '') + ((M[k].p && M[k].p.length) ? '•' : '');
+            if (mt) { c.fillStyle = done ? col(v) : ink(col(v)); c.font = 'bold 15px system-ui, sans-serif'; c.textAlign = 'right'; c.fillText(mt, x + s - 5, yy + 12); }
+          }
+        }
+        yy += L.cw + L.gap;
+      }
+    });
+    return y + L.h;
+  }
+  function shareImage(all) {
+    var sh = SH(), mode = tab === 'exp' ? 'exp' : 'imp', ids = [], i, W = 1080, C, cv, c, y, h, b = sh.bays, t = count(null), used = {}, k, legend = [], name;
+    if (!b.length) { toast('Este buque no tiene bahías'); return; }
+    if (all) { for (i = 0; i < b.length; i++) ids.push(b[i].id); } else if (bcfg(bay)) ids = [bay]; else { toast('Elige una bahía'); return; }
+    C = { bg: cssv('--bg', '#0e1319'), sf: cssv('--sf', '#18212b'), tx: cssv('--tx', '#eef3f8'), mu: cssv('--mu', '#9fb0c0'), ac: cssv('--ac', '#f5b942'), bd: cssv('--bd', '#34465a') };
+    h = 150;
+    for (i = 0; i < ids.length; i++) h += imgLayout(bcfg(ids[i]), W).h + 10;
+    for (k in (mode === 'exp' ? sh.exp : sh.imp)) { used[(mode === 'exp' ? sh.exp : sh.imp)[k]] = (used[(mode === 'exp' ? sh.exp : sh.imp)[k]] || 0) + 1; }
+    for (k in used) legend.push(k);
+    h += 70 + Math.ceil(legend.length / 4) * 56 + 60;
+    cv = document.createElement('canvas'); cv.width = W; cv.height = h; c = cv.getContext('2d');
+    c.fillStyle = C.bg; c.fillRect(0, 0, W, h);
+    c.textBaseline = 'middle'; c.textAlign = 'left'; c.fillStyle = C.tx; c.font = 'bold 50px system-ui, sans-serif'; c.fillText(sh.name, 40, 52);
+    c.fillStyle = C.mu; c.font = '26px system-ui, sans-serif';
+    c.fillText((mode === 'exp' ? 'Carga ' + t.l : 'Descarga ' + t.d + '/' + t.p) + ' - ' + (function (d) { return pad(d.getDate()) + '/' + pad(d.getMonth() + 1) + '/' + d.getFullYear(); })(new Date()) + ' ' + hh(Date.now()), 40, 102);
+    y = 150;
+    for (i = 0; i < ids.length; i++) y = drawBayImg(c, ids[i], y, W, mode, C) + 10;
+    c.fillStyle = C.mu; c.font = 'bold 22px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText('CÓDIGOS', 40, y + 20);
+    legend.forEach(function (code, ix) {
+      var lx = 40 + (ix % 4) * 252, ly = y + 52 + Math.floor(ix / 4) * 56;
+      c.fillStyle = col(code); rr(c, lx, ly, 56, 40, 8); c.fill();
+      c.fillStyle = ink(col(code)); c.font = 'bold 20px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText(code, lx + 28, ly + 21);
+      c.fillStyle = C.tx; c.font = '24px system-ui, sans-serif'; c.textAlign = 'left'; c.fillText(String(used[code]), lx + 66, ly + 21);
+    });
+    c.fillStyle = C.mu; c.font = '20px system-ui, sans-serif'; c.textAlign = 'center'; c.fillText('Buque Checking', W / 2, h - 28);
+    name = 'BuqueChecking_' + (all ? 'Bahias' : 'Bahia' + bay) + '_' + stamp() + '.png';
+    try {
+      if (window.NativeShare) { window.NativeShare(cv.toDataURL('image/png').split(',')[1], name).catch(function () { toast('No se pudo compartir la imagen'); }); }
+      else cv.toBlob(function (bl) { if (bl) dl(bl, name); else toast('No se pudo crear la imagen'); }, 'image/png');
+    } catch (e) { toast('No se pudo crear la imagen'); }
+  }
+  function imgModal() {
+    if (!SH().bays.length) { toast('Este buque no tiene bahías'); return; }
+    modal('Compartir imagen', '<p>' + (tab === 'exp' ? 'Se muestra lo cargado.' : 'Se muestra el plano con lo descargado.') + ' Se comparte como imagen (por ejemplo por WhatsApp).</p>', [
+      { t: 'Cancelar' },
+      { t: 'Esta bahía', fn: function () { shareImage(false); } },
+      { t: 'Todas', cls: 'pri', fn: function () { shareImage(true); } }
+    ]);
+  }
   function stamp() { return new Date().toISOString().slice(0, 10); }
   function dl(blob, name) {
     var a = document.createElement('a');
@@ -1148,7 +1326,7 @@
     var t = count(null), box = $('pdfbox');
     box.innerHTML = '<div style="background:#fff;color:#000;padding:20px;font-family:sans-serif"><h2 style="margin:0">' + esc(SH().name) + '</h2><p>Resumen de operación - ' + stamp() +
       '</p><p><b>Plan:</b> ' + t.p + ' &nbsp; <b>Descargados:</b> ' + t.d + ' &nbsp; <b>Pendientes:</b> ' + (t.p - t.d) + ' &nbsp; <b>Cargados:</b> ' + t.l + ' &nbsp; <b>Movimientos:</b> ' + (t.d + t.l) + '</p>' +
-      pdfT(tabla()) + ((SH().cuts || []).length ? '<h3>Cortes de hora</h3>' + pdfT(cutsTable()) : '') + pdfHat() + pdfInc() + (marksHTML(0) ? '<h3>Marcas y notas</h3>' + pdfT(marksHTML(0)) : '') + '</div>';
+      pdfT(tabla()) + (SH().notes ? '<h3>Notas del turno</h3><p style="white-space:pre-wrap">' + esc(SH().notes) + '</p>' : '') + ((SH().cuts || []).length ? '<h3>Cortes de hora</h3>' + pdfT(cutsTable()) : '') + pdfHat() + pdfInc() + (marksHTML(0) ? '<h3>Marcas y notas</h3>' + pdfT(marksHTML(0)) : '') + '</div>';
     var name = 'BuqueChecking_' + stamp() + '.pdf';
     window.html2pdf().from(box.firstChild).set({ margin: 8, jsPDF: { unit: 'mm', format: 'a4' } }).outputPdf('datauristring').then(function (u) {
       var b64 = u.split(',')[1];
@@ -1159,6 +1337,8 @@
     }).catch(function () { toast('No se pudo crear el PDF'); });
   }
   function act(a) {
+    if (a === 'awake') { S.awake = !S.awake; save(); applyAwake(); render(); toast(S.awake ? 'La pantalla se mantendrá encendida' : 'La pantalla vuelve a apagarse sola'); return; }
+    if (a === 'img') { imgModal(); return; }
     if (a === 'cut') cutNow();
     else if (a === 'tap') hatModal();
     else if (a === 'inc') incModal();
@@ -1224,8 +1404,10 @@
     var t = e.target;
     if (!t || t.tagName !== 'INPUT') e.preventDefault();
   });
+  document.addEventListener('focusout', function (e) { if (e.target && e.target.id === 'notes') { clearTimeout(nT); SH().notes = e.target.value.slice(0, 3000); save(); } });
   document.addEventListener('input', function (e) {
     var m = $('modal'), id = e.target.id;
+    if (id === 'notes') { SH().notes = e.target.value.slice(0, 3000); clearTimeout(nT); nT = setTimeout(save, 400); return; }
     if (!m.hidden && id === 'qs' && $('pg')) { $('pg').innerHTML = findList(e.target.value); return; }
     if (m.hidden || !m._v || !m._v.color) return;
     if (id === 'ph' || id === 'ps' || id === 'pl') setColor(hsl2hex(+$('ph').value, +$('ps').value, +$('pl').value), 'sl');
@@ -1444,6 +1626,7 @@
       return;
     }
     if (up(e.target, 'data-addbay')) { addBay(); return; }
+    if ((el = up(e.target, 'data-hist'))) { histModal(+el.getAttribute('data-hist')); return; }
     if (up(e.target, 'data-editcells')) { editCells(); return; }
     if ((el = up(e.target, 'data-code'))) {
       var cd = el.getAttribute('data-code');
@@ -1509,6 +1692,8 @@
     }
   }
   load();
+  applyAwake();
+  document.addEventListener('visibilitychange', function () { if (!document.hidden && S.awake) applyAwake(); });
   decorateNav();
   buildChrome();
   showSplash();

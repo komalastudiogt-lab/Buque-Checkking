@@ -117,9 +117,11 @@ function leerPlano(im) {
       for (py = ya; py <= yb; py++) for (px = xa; px <= xb; px++) if (py === ya || py === yb || px <= xa + 1 || px >= xb - 1) { k = (py * W + px) * 4; R.push(D[k]); G.push(D[k + 1]); B.push(D[k + 2]); }
       var bg = [med(R), med(G), med(B)], hi = Math.max.apply(null, bg), lo = Math.min.apply(null, bg);
       var t = hi < 85 ? 'negro' : hi - lo < 40 ? (hi > 195 ? 'blanco' : 'gris') : 'color', ink = 0;
-      for (py = ya; py <= yb; py++) for (px = xa; px <= xb; px++) { k = (py * W + px) * 4; if (Math.abs(D[k] - bg[0]) + Math.abs(D[k + 1] - bg[1]) + Math.abs(D[k + 2] - bg[2]) > 150) ink++; }
-      ink /= (yb - ya + 1) * (xb - xa + 1);
-      if (t === 'blanco' && ink < 0.06) return;
+      // Tinta solo en el centro: los bordes negros de casillas vecinas no cuentan
+      var ex = (xb - xa) * 0.16, ey = (yb - ya) * 0.2, tot = 0;
+      for (py = Math.round(ya + ey); py <= yb - ey; py++) for (px = Math.round(xa + ex); px <= xb - ex; px++) { k = (py * W + px) * 4; tot++; if (Math.abs(D[k] - bg[0]) + Math.abs(D[k + 1] - bg[1]) + Math.abs(D[k + 2] - bg[2]) > 120) ink++; }
+      ink /= tot || 1;
+      if (t === 'blanco' && ink < 0.08) return;
       cells.push({ col: ci, deck: deck, tier: ti, t: t, bg: bg, ink: ink, box: [cols[ci], ya - 2, cols[ci + 1], yb + 2] });
     }
     for (r = 0; r < up.length - 1; r++) for (i = 0; i < nc; i++) celda(i, up[r + 1], up[r], true, r);

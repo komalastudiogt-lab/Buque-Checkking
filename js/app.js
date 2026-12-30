@@ -339,8 +339,15 @@
   }
 
   /* ---------- Ventanas propias ---------- */
+  var mPila = [];   // ventanas anteriores, para volver con el gesto de retroceso
   function modal(title, html, btns) {
     var m = $('modal');
+    if (!m.hidden && m._b && m._b.length) {
+      var fr = document.createDocumentFragment();
+      while (m.firstChild) fr.appendChild(m.firstChild);
+      mPila.push({ f: fr, b: m._b, v: m._v });
+      if (mPila.length > 6) mPila.shift();
+    }
     var h = '<div class="mb"><h3>' + esc(title) + '</h3><div>' + html + '</div><div class="mbt">';
     for (var i = 0; i < btns.length; i++) {
       h += '<button type="button" class="btn ' + (btns[i].cls || '') + '" data-mb="' + i + '">' + esc(btns[i].t) + '</button>';
@@ -350,7 +357,31 @@
     var inp = m.querySelector('input[type=text]');
     if (inp) setTimeout(function () { inp.focus(); }, 60);
   }
-  function closeModal() { var m = $('modal'); m.hidden = true; m.innerHTML = ''; m._b = null; m._v = null; }
+  function closeModal() { mPila = []; var m = $('modal'); m.hidden = true; m.innerHTML = ''; m._b = null; m._v = null; }
+  /* ---------- Gesto de retroceso del teléfono ---------- */
+  var tabPila = [], salirT = 0;
+  // Devuelve 'salir' cuando ya no queda nada que cerrar y se repite el gesto
+  function atras() {
+    var m = $('modal'), ov = document.querySelector('.phov'), p, t;
+    if (ov) { ov.click(); return 'ok'; }
+    if (!m.hidden) {
+      if (m._b && !m._b.length) return 'ok';   // leyendo un plano: esperar
+      p = mPila.pop();
+      if (p) { m.innerHTML = ''; m.appendChild(p.f); m._b = p.b; m._v = p.v; } else { pl = null; closeModal(); }
+      return 'ok';
+    }
+    if (fabOpen) { fabOpen = false; renderFab(); return 'ok'; }
+    if (editC) { editC = false; render(); return 'ok'; }
+    while (tabPila.length) { t = tabPila.pop(); if (t !== tab) { irTab(t); return 'ok'; } }
+    if (tab !== 'cap') { irTab('cap'); return 'ok'; }
+    if (Date.now() - salirT < 2000) { salirT = 0; return 'salir'; }
+    salirT = Date.now(); toast('Repite el gesto para salir'); return 'ok';
+  }
+  function irTab(t) {
+    tab = t; editC = false;
+    if (tab !== 'cap' && (!sel || (tab === 'exp' && sel === NA))) sel = firstReal();
+    render();
+  }
   function ask(title, label, val, cb) {
     modal(title, '<p>' + esc(label) + '</p><input type="text" id="mi" maxlength="40" value="' + esc(val) + '">', [
       { t: 'Cancelar' },
@@ -631,7 +662,7 @@
   }
   function renderTools() {
     var h = '', c = count(bay || null);
-    if (tab === 'cap') h = '<div class="row"><p class="step">Paso 1: captura el plano</p><button type="button" class="mini" data-act="plano">Cargar foto</button></div>';
+    if (tab === 'cap') h = '<div class="row"><p class="step">Paso 1: captura el plano</p><button type="button" class="mini" data-act="plano">Cargar plano</button></div>';
     else if (tab === 'des') h = '<p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p>';
     else h = '<p class="step">Paso 3: carga</p>';
     $('tools').innerHTML = h;
@@ -1112,20 +1143,52 @@
     return best;
   }
   function plModal() {
-    modal('Cargar plano desde foto', '<p>Usa la imagen o captura digital del plano, completa y derecha. Se lee en tu teléfono, sin internet.</p>' +
-      '<button type="button" class="btn blk" data-pl="gal">Elegir de la galería</button><button type="button" class="btn blk" data-pl="cam">Tomar foto</button>', [{ t: 'Cancelar' }]);
+    modal('Cargar plano', '<p>El PDF original es lo más exacto. También sirve una captura del plano, completa y derecha. Se lee en tu teléfono, sin internet.</p>' +
+      '<button type="button" class="btn blk pri" data-pl="pdf">Elegir PDF</button>' +
+      '<button type="button" class="btn blk" data-pl="gal">Elegir imagen de la galería</button><button type="button" class="btn blk" data-pl="cam">Tomar foto</button>', [{ t: 'Cancelar' }]);
   }
-  function plPick(cam) {
+  function plPick(modo) {
     var f = document.createElement('input');
-    f.type = 'file'; f.accept = 'image/*'; f.style.display = 'none'; f.id = 'plfile';
-    if (cam) f.setAttribute('capture', 'environment');
+    f.type = 'file'; f.accept = modo === 'pdf' ? 'application/pdf,.pdf' : 'image/*'; f.style.display = 'none'; f.id = 'plfile';
+    if (modo === 'cam') f.setAttribute('capture', 'environment');
     f.addEventListener('change', function () {
       var file = f.files && f.files[0];
       if (f.parentNode) f.parentNode.removeChild(f);
-      if (file) plLeer(file);
+      if (file) { if (file.type === 'application/pdf' || /\.pdf$/i.test(file.name || '')) plPdf(file); else plLeer(file); }
     });
     var old = $('plfile'); if (old) old.parentNode.removeChild(old);
     document.body.appendChild(f); f.click();
+  }
+  function plLienzo(w, h) { var k = document.createElement('canvas'); k.width = Math.round(w); k.height = Math.round(h); return k; }
+  // Lee una imagen o página ya dibujada; prueba dos tamaños y, si no aparece nada, la endereza un poco
+  function plAnalizar(src, sw, sh) {
+    var W = Math.min(sw, 1600), H = sh * W / sw, best = null, x, d, b, n, k;
+    [1, 0.75].forEach(function (z) {
+      k = plLienzo(W * z, H * z);
+      x = k.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(src, 0, 0, k.width, k.height);
+      try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return; }
+      n = b.reduce(function (a, q) { return a + q.cells.filter(function (w) { return w.t === 'color' || w.t === 'blanco'; }).length; }, 0);
+      if (b.length && (!best || n > best.n * 1.02)) best = { n: n, d: d, b: b, can: k, z: k.width / sw };
+    });
+    if (!best) [-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2, -3, 3].some(function (g) {
+      k = plLienzo(W, H);
+      x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height);
+      x.translate(k.width / 2, k.height / 2); x.rotate(g * Math.PI / 180); x.imageSmoothingQuality = 'high';
+      x.drawImage(src, -k.width / 2, -k.height / 2, k.width, k.height);
+      try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return false; }
+      if (b.length && (!best || b.length > best.n)) best = { n: b.length, d: d, b: b, can: k, z: 0 };
+      return b.length >= 8;
+    });
+    return best;
+  }
+  function plHojas(r, textos) {
+    var T = r.z ? (textos || []).map(function (t) { return { s: t.s, x: t.x * r.z, y: t.y * r.z }; }) : [];
+    return window.Plano.hojas(r.b).map(function (h) { h.can = r.can; h.d = r.d; h.txt = T; return h; });
+  }
+  function plSeguir(hojas) {
+    if (!hojas.length) { modal('No encontré las bahías', '<p>Usa el PDF original o una captura del plano digital, completa y derecha.</p>', [{ t: 'Cerrar' }, { t: 'Probar otro', cls: 'pri', fn: function () { plModal(); return false; } }]); return; }
+    pl = { hojas: hojas };
+    if (hojas.length > 1) plHoja(); else plRevisar(0);
   }
   function plLeer(file) {
     var url = URL.createObjectURL(file), img = new Image();
@@ -1133,49 +1196,97 @@
     img.onerror = function () { URL.revokeObjectURL(url); closeModal(); toast('No se pudo abrir la imagen'); };
     img.onload = function () {
       setTimeout(function () {
-        var c = document.createElement('canvas'), W = Math.min(img.naturalWidth, 1600), best = null, x, d, b, n;
-        // Prueba dos tamaños y se queda con el que detecta más casillas
-        [1, 0.75].forEach(function (z) {
-          var k = document.createElement('canvas');
-          k.width = Math.round(W * z); k.height = Math.round(img.naturalHeight * W * z / img.naturalWidth);
-          x = k.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, k.width, k.height);
-          try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return; }
-          n = b.reduce(function (a, q) { return a + q.cells.filter(function (w) { return w.t === 'color' || w.t === 'blanco'; }).length; }, 0);
-          if (!best || n > best.n * 1.02) { best = { n: n, d: d, b: b }; c = k; }
-        });
-        // Si no aparece nada, quizá está un poco torcida: prueba ángulos pequeños
-        if (!best || !best.b.length) [-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2, -3, 3].some(function (g) {
-          var k = document.createElement('canvas');
-          k.width = W; k.height = Math.round(img.naturalHeight * W / img.naturalWidth);
-          x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height);
-          x.translate(k.width / 2, k.height / 2); x.rotate(g * Math.PI / 180); x.imageSmoothingQuality = 'high';
-          x.drawImage(img, -k.width / 2, -k.height / 2, k.width, k.height);
-          try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return false; }
-          n = b.length; if (n && (!best || !best.b.length || n > best.b.length)) { best = { n: n, d: d, b: b }; c = k; }
-          return n >= 8;
-        });
+        var r = plAnalizar(img, img.naturalWidth, img.naturalHeight);
         URL.revokeObjectURL(url);
-        if (!best || !best.b.length) { modal('No encontré las bahías', '<p>Usa una captura del plano digital, completa, derecha y sin acercar demasiado.</p>', [{ t: 'Cerrar' }, { t: 'Otra imagen', cls: 'pri', fn: function () { plModal(); return false; } }]); return; }
-        pl = { can: c, d: best.d, hojas: window.Plano.hojas(best.b) };
-        if (pl.hojas.length > 1) plHoja(); else plRevisar(0);
+        plSeguir(r ? plHojas(r) : []);
       }, 60);
     };
     img.src = url;
   }
+  var pdfLib = null;
+  function plPdfLib() {
+    if (window.LectorPDF) return Promise.resolve();
+    if (!pdfLib) pdfLib = new Promise(function (res, rej) {
+      var e = document.createElement('script');
+      e.src = './js/lector-pdf.js'; e.onload = res;
+      e.onerror = function () { pdfLib = null; if (e.parentNode) e.parentNode.removeChild(e); rej(new Error('lib')); };
+      document.head.appendChild(e);
+    });
+    return pdfLib;
+  }
+  function plPdf(file) {
+    var doc = null, hojas = [], max;
+    modal('Leyendo el PDF', '<p id="plav">Espera un momento…</p>', []);
+    Promise.all([plPdfLib(), new Response(file).arrayBuffer()]).then(function (v) {
+      return window.LectorPDF.abrir(new Uint8Array(v[1]));
+    }).then(function (x) {
+      doc = x; max = Math.min(doc.n, 12);
+      function sig(i) {
+        if (i > max) return null;
+        if ($('plav')) $('plav').textContent = 'Página ' + i + ' de ' + max + '…';
+        return doc.pagina(i, 1600).then(function (p) {
+          var r = plAnalizar(p.can, p.can.width, p.can.height);
+          if (r) hojas = hojas.concat(plHojas(r, p.textos).map(function (h) { h.pag = i; return h; }));
+          return new Promise(function (ok) { setTimeout(ok, 10); });
+        }).then(function () { return sig(i + 1); });
+      }
+      return sig(1);
+    }).then(function () {
+      var tot = doc.n; doc.cerrar(); plSeguir(hojas);
+      if (tot > max) toast('Solo se leyeron las primeras ' + max + ' páginas');
+    }).catch(function (e) {
+      if (doc) doc.cerrar();
+      closeModal();
+      toast(e && e.name === 'PasswordException' ? 'El PDF tiene contraseña: ábrelo y guárdalo sin ella' : 'No se pudo leer el PDF');
+    });
+  }
+  // Con un PDF de texto, el código sale escrito tal cual: agrupa por texto y color
+  function plTexto(h) {
+    var cel = [], ok = 0, g = [], y0;
+    h.bahias.forEach(function (b, bi) {
+      plColor(b).forEach(function (c) {
+        var o = c.box, t = h.txt.filter(function (q) { return q.x > o[0] && q.x < o[2] && q.y > o[1] - 1 && q.y < o[3] + 1; }).map(function (q) { return q.s; }).join('').toUpperCase();
+        if (!/^[A-Z0-9]{1,4}$/.test(t)) t = ''; else ok++;
+        cel.push({ q: [bi, c], t: t, bg: c.bg });
+      });
+      y0 = b.y0 - b.rh * 4.5;
+      h.txt.some(function (q) { var m = /^BAY\s*#?\s*(\d{1,3})\b/i.exec(q.s); if (m && q.x > b.x0 && q.x < b.x1 && q.y > y0 && q.y < b.y0) { b.num = m[1].length < 2 ? '0' + m[1] : m[1]; return true; } return false; });
+    });
+    if (!cel.length || ok < cel.length * 0.8) return null;
+    return { cel: cel };
+  }
+  function plAgrupar(h) {
+    var g = window.Plano.agrupar(h.d, h.bahias), t = plTexto(h), r = [];
+    if (!t) return g;
+    // Divide cada grupo de color según el texto real de sus casillas
+    g.forEach(function (x) {
+      var por = {};
+      x.cells.forEach(function (q) {
+        var k = t.cel.filter(function (c) { return c.q[1] === q[1]; })[0].t;
+        (por['_' + k] = por['_' + k] || []).push(q);
+      });
+      Object.keys(por).forEach(function (k) {
+        var c = k.slice(1), y = r.filter(function (z) { return z.cod === c && c && plDist(z.bg, x.bg) < 90; })[0];
+        if (y) { y.cells = y.cells.concat(por[k]); y.n = y.cells.length; }
+        else r.push({ bg: x.bg, ink: x.ink, n: por[k].length, cells: por[k], cod: c, rara: true });
+      });
+    });
+    return r.sort(function (a, b) { return b.n - a.n; });
+  }
   function plColor(b) { return b.cells.filter(function (c) { return c.t === 'color'; }); }
   function plHoja() {
-    modal('¿Cuál es la importación?', '<p>La imagen trae ' + pl.hojas.length + ' planos. Elige el de descarga.</p>' + pl.hojas.map(function (h, i) {
-      return '<button type="button" class="btn blk" data-plh="' + i + '">Plano ' + (i + 1) + ': ' + h.bahias.reduce(function (a, b) { return a + plColor(b).length; }, 0) + ' contenedores de color</button>';
+    modal('¿Cuál es la importación?', '<p>Hay ' + pl.hojas.length + ' planos. Elige el de descarga.</p>' + pl.hojas.map(function (h, i) {
+      return '<button type="button" class="btn blk" data-plh="' + i + '">Plano ' + (i + 1) + (h.pag ? ' (página ' + h.pag + ')' : '') + ': ' + h.bahias.reduce(function (a, b) { return a + plColor(b).length; }, 0) + ' contenedores de color</button>';
     }).join(''), [{ t: 'Cancelar' }]);
   }
   function plRec(x0, y0, x1, y1, w, h) {
     var c = document.createElement('canvas'); c.width = w; c.height = h;
-    c.getContext('2d').drawImage(pl.can, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h);
+    c.getContext('2d').drawImage(pl.h.can, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h);
     return c.toDataURL('image/jpeg', 0.85);
   }
   function plRevisar(i) {
     var h = pl.hojas[i], names = PLBAY[h.filas.join(',')] || [], tot = 0, t;
-    pl.h = h; pl.g = window.Plano.agrupar(pl.d, h.bahias);
+    pl.h = h; pl.g = plAgrupar(h);
     h.bahias.forEach(function (b) { tot += plColor(b).length; });
     pl.tot = tot;
     t = '<div class="pltot"><b>' + tot + '</b> contenedores de descarga<br><small>Debe ser igual al total impreso en tu plano</small></div>' +
@@ -1183,12 +1294,12 @@
       '<div class="lbl">Códigos: confirma cada grupo</div>';
     pl.g.forEach(function (g, j) {
       t += '<div class="plg"><div class="pls">' + g.cells.slice(0, 6).map(function (q) { var o = q[1].box; return '<img alt="" src="' + plRec(o[0], o[1], o[2], o[3], 60, 40) + '">'; }).join('') +
-        '</div><span>' + g.n + '</span><input class="pli plc" data-g="' + j + '" maxlength="4" value="' + esc(plSugerir(g)) + '" autocomplete="off" autocapitalize="characters"></div>';
+        '</div><span>' + g.n + '</span><input class="pli plc" data-g="' + j + '" maxlength="4" value="' + esc(g.cod || plSugerir(g)) + '" autocomplete="off" autocapitalize="characters"></div>';
     });
     t += '<div class="lbl">Bahías: confirma el número</div>';
     h.bahias.forEach(function (b, j) {
-      var y0 = Math.max(0, b.y0 - b.rh * 3.4), y1 = Math.min(pl.can.height, b.y1 + 2), w = b.x1 - b.x0 + 4;
-      t += '<div class="plb"><img alt="" src="' + plRec(Math.max(0, b.x0 - 2), y0, b.x1 + 2, y1, 560, Math.round(560 * (y1 - y0) / w)) + '"><div class="row"><span>Bahía</span><input class="pli plc" data-b="' + j + '" maxlength="8" value="' + esc(names[j] || '') +
+      var y0 = Math.max(0, b.y0 - b.rh * 3.4), y1 = Math.min(h.can.height, b.y1 + 2), w = b.x1 - b.x0 + 4;
+      t += '<div class="plb"><img alt="" src="' + plRec(Math.max(0, b.x0 - 2), y0, b.x1 + 2, y1, 560, Math.round(560 * (y1 - y0) / w)) + '"><div class="row"><span>Bahía</span><input class="pli plc" data-b="' + j + '" maxlength="8" value="' + esc(b.num || names[j] || '') +
         '" inputmode="numeric" autocomplete="off"><span>' + (plColor(b).length ? '<b>' + plColor(b).length + '</b> a descargar' : 'sin descarga') + '</span></div></div>';
     });
     t += '<label class="plk"><input type="checkbox" id="plna" checked> Marcar las blancas (MT, EL…) como N/A: siguen a bordo</label>';
@@ -1706,7 +1817,7 @@
       if ((el = up(e.target, 'data-stepall')) && m._v) {
         m._v.all = !m._v.all; el.className = 'sw' + (m._v.all ? ' on' : ''); return;
       }
-      if ((el = up(e.target, 'data-pl'))) { plPick(el.getAttribute('data-pl') === 'cam'); return; }
+      if ((el = up(e.target, 'data-pl'))) { plPick(el.getAttribute('data-pl')); return; }
       if ((el = up(e.target, 'data-plh'))) { plRevisar(+el.getAttribute('data-plh')); return; }
       if ((el = up(e.target, 'data-ship'))) {
         S.cur = el.getAttribute('data-ship');
@@ -1754,10 +1865,9 @@
     if (inFab && (el = up(e.target, 'data-act'))) { act(el.getAttribute('data-act')); return; }
     if ((el = up(e.target, 'data-k'))) { if (lpF) { lpF = false; return; } tapCell(el.getAttribute('data-k')); return; }
     if ((el = up(e.target, 'data-tab'))) {
-      tab = el.getAttribute('data-tab');
-      editC = false;
-      if (tab !== 'cap' && (!sel || (tab === 'exp' && sel === NA))) sel = firstReal();
-      render(); return;
+      var nt = el.getAttribute('data-tab');
+      if (nt !== tab) { tabPila.push(tab); if (tabPila.length > 8) tabPila.shift(); }
+      irTab(nt); return;
     }
     if ((el = up(e.target, 'data-theme'))) { S.theme = (el.getAttribute('data-theme') === 'light' || el.getAttribute('data-theme') === 'oled') ? el.getAttribute('data-theme') : 'dark'; save(); render(); return; }
     if ((el = up(e.target, 'data-acc'))) { if (ACC[el.getAttribute('data-acc')]) { S.accent = el.getAttribute('data-acc'); save(); render(); } return; }
@@ -1843,6 +1953,7 @@
   initSwipe();
   window.addEventListener('resize', function () { layoutVars(); });
   render();
+  window.__atras = atras;
   window.__bc = { addPhoto: addPhoto };
   window.__appListo = true;
 })();

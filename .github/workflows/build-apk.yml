@@ -53,7 +53,7 @@ jobs:
           [ -f icon.png ] && cp icon.png www/icon.png || true
 
           npm init -y
-          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7 @capacitor/haptics@7 @capacitor/assets html2pdf.js@0.10.1 esbuild
+          npm install @capacitor/core@7 @capacitor/cli@7 @capacitor/android@7 @capacitor/filesystem@7 @capacitor/share@7 @capacitor/haptics@7 @capacitor/app@7 @capacitor/assets html2pdf.js@0.10.1 pdfjs-dist@4.10.38 esbuild
 
           cp node_modules/html2pdf.js/dist/html2pdf.bundle.min.js www/js/html2pdf.js
 
@@ -61,6 +61,12 @@ jobs:
           import { Filesystem, Directory, Encoding } from '@capacitor/filesystem';
           import { Share } from '@capacitor/share';
           import { Haptics } from '@capacitor/haptics';
+          import { App } from '@capacitor/app';
+
+          // Gesto o botón de retroceso: la app decide; si ya no hay nada que cerrar, pasa a segundo plano
+          App.addListener('backButton', () => {
+            if (!window.__atras || window.__atras() === 'salir') App.minimizeApp();
+          });
 
           window.NativeShare = async function (base64Data, filename) {
             const r = await Filesystem.writeFile({ path: filename, data: base64Data, directory: Directory.Cache });
@@ -84,6 +90,7 @@ jobs:
           EOF
 
           npx esbuild native-bridge.js --bundle --outfile=www/js/native-bridge.js
+          npx esbuild native/lector-pdf.js --bundle --minify --format=iife --target=chrome80 --outfile=www/js/lector-pdf.js
 
           npx cap init "Buque Checking" "com.buquechecking.app" --web-dir www
           npx cap add android

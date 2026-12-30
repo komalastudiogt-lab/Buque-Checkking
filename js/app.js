@@ -631,7 +631,7 @@
   }
   function renderTools() {
     var h = '', c = count(bay || null);
-    if (tab === 'cap') h = '<p class="step">Paso 1: captura el plano</p>';
+    if (tab === 'cap') h = '<div class="row"><p class="step">Paso 1: captura el plano</p><button type="button" class="mini" data-act="plano">Cargar foto</button></div>';
     else if (tab === 'des') h = '<p class="step">Paso 2: descarga - pendientes: <b>' + (c.p - c.d) + '</b></p>';
     else h = '<p class="step">Paso 3: carga</p>';
     $('tools').innerHTML = h;
@@ -1091,6 +1091,146 @@
     $('modal')._v = { color: start };
     setColor(start, 'init');
   }
+  /* ---------- Cargar el plano desde una foto (todo se procesa en el teléfono) ---------- */
+  // Colores de este formato de plano: fondo y tinta aproximados de cada código
+  var PLCOD = [
+    { c: 'ER', bg: [42, 193, 188], ink: [0, 57, 58] }, { c: 'VE', bg: [45, 172, 210], ink: [183, 252, 255] },
+    { c: 'B', bg: [236, 230, 39], ink: [137, 141, 0] }, { c: 'B', bg: [8, 248, 15], ink: [0, 66, 0] },
+    { c: 'SV', bg: [215, 105, 175], ink: [70, 0, 42] }, { c: 'SV', bg: [78, 196, 28], ink: [128, 92, 0] },
+    { c: 'HN', bg: [190, 95, 45], ink: [72, 1, 0] }];
+  var PLBAY = { '4,4,3': ['14', '10', '06', '02', '30', '26', '22', '18', '42', '38', '34'] };
+  var pl = null;
+  function plDist(a, b) { return Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]); }
+  function plMem() { try { var m = JSON.parse(localStorage.getItem(P + 'plcod')); return Array.isArray(m) ? m.filter(function (x) { return x && typeof x.c === 'string' && Array.isArray(x.bg) && Array.isArray(x.ink); }) : []; } catch (e) { return []; } }
+  function plSugerir(g) {
+    var best = '', bs = 1e9;
+    if (g.rara) return '';
+    [plMem(), PLCOD].some(function (T) {
+      T.forEach(function (x) { var a = plDist(x.bg, g.bg), b = plDist(x.ink, g.ink); if (a < 110 && b < 240 && a + b / 3 < bs) { bs = a + b / 3; best = x.c; } });
+      return best;
+    });
+    return best;
+  }
+  function plModal() {
+    modal('Cargar plano desde foto', '<p>Usa la imagen o captura digital del plano, completa y derecha. Se lee en tu teléfono, sin internet.</p>' +
+      '<button type="button" class="btn blk" data-pl="gal">Elegir de la galería</button><button type="button" class="btn blk" data-pl="cam">Tomar foto</button>', [{ t: 'Cancelar' }]);
+  }
+  function plPick(cam) {
+    var f = document.createElement('input');
+    f.type = 'file'; f.accept = 'image/*'; f.style.display = 'none'; f.id = 'plfile';
+    if (cam) f.setAttribute('capture', 'environment');
+    f.addEventListener('change', function () {
+      var file = f.files && f.files[0];
+      if (f.parentNode) f.parentNode.removeChild(f);
+      if (file) plLeer(file);
+    });
+    var old = $('plfile'); if (old) old.parentNode.removeChild(old);
+    document.body.appendChild(f); f.click();
+  }
+  function plLeer(file) {
+    var url = URL.createObjectURL(file), img = new Image();
+    modal('Leyendo el plano', '<p>Espera un momento…</p>', []);
+    img.onerror = function () { URL.revokeObjectURL(url); closeModal(); toast('No se pudo abrir la imagen'); };
+    img.onload = function () {
+      setTimeout(function () {
+        var c = document.createElement('canvas'), W = Math.min(img.naturalWidth, 1600), best = null, x, d, b, n;
+        // Prueba dos tamaños y se queda con el que detecta más casillas
+        [1, 0.75].forEach(function (z) {
+          var k = document.createElement('canvas');
+          k.width = Math.round(W * z); k.height = Math.round(img.naturalHeight * W * z / img.naturalWidth);
+          x = k.getContext('2d'); x.imageSmoothingQuality = 'high'; x.drawImage(img, 0, 0, k.width, k.height);
+          try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return; }
+          n = b.reduce(function (a, q) { return a + q.cells.filter(function (w) { return w.t === 'color' || w.t === 'blanco'; }).length; }, 0);
+          if (!best || n > best.n * 1.02) { best = { n: n, d: d, b: b }; c = k; }
+        });
+        // Si no aparece nada, quizá está un poco torcida: prueba ángulos pequeños
+        if (!best || !best.b.length) [-0.5, 0.5, -1, 1, -1.5, 1.5, -2, 2, -3, 3].some(function (g) {
+          var k = document.createElement('canvas');
+          k.width = W; k.height = Math.round(img.naturalHeight * W / img.naturalWidth);
+          x = k.getContext('2d'); x.fillStyle = '#fff'; x.fillRect(0, 0, k.width, k.height);
+          x.translate(k.width / 2, k.height / 2); x.rotate(g * Math.PI / 180); x.imageSmoothingQuality = 'high';
+          x.drawImage(img, -k.width / 2, -k.height / 2, k.width, k.height);
+          try { d = x.getImageData(0, 0, k.width, k.height); b = window.Plano.leer(d); } catch (e) { return false; }
+          n = b.length; if (n && (!best || !best.b.length || n > best.b.length)) { best = { n: n, d: d, b: b }; c = k; }
+          return n >= 8;
+        });
+        URL.revokeObjectURL(url);
+        if (!best || !best.b.length) { modal('No encontré las bahías', '<p>Usa una captura del plano digital, completa, derecha y sin acercar demasiado.</p>', [{ t: 'Cerrar' }, { t: 'Otra imagen', cls: 'pri', fn: function () { plModal(); return false; } }]); return; }
+        pl = { can: c, d: best.d, hojas: window.Plano.hojas(best.b) };
+        if (pl.hojas.length > 1) plHoja(); else plRevisar(0);
+      }, 60);
+    };
+    img.src = url;
+  }
+  function plColor(b) { return b.cells.filter(function (c) { return c.t === 'color'; }); }
+  function plHoja() {
+    modal('¿Cuál es la importación?', '<p>La imagen trae ' + pl.hojas.length + ' planos. Elige el de descarga.</p>' + pl.hojas.map(function (h, i) {
+      return '<button type="button" class="btn blk" data-plh="' + i + '">Plano ' + (i + 1) + ': ' + h.bahias.reduce(function (a, b) { return a + plColor(b).length; }, 0) + ' contenedores de color</button>';
+    }).join(''), [{ t: 'Cancelar' }]);
+  }
+  function plRec(x0, y0, x1, y1, w, h) {
+    var c = document.createElement('canvas'); c.width = w; c.height = h;
+    c.getContext('2d').drawImage(pl.can, x0, y0, x1 - x0, y1 - y0, 0, 0, w, h);
+    return c.toDataURL('image/jpeg', 0.85);
+  }
+  function plRevisar(i) {
+    var h = pl.hojas[i], names = PLBAY[h.filas.join(',')] || [], tot = 0, t;
+    pl.h = h; pl.g = window.Plano.agrupar(pl.d, h.bahias);
+    h.bahias.forEach(function (b) { tot += plColor(b).length; });
+    pl.tot = tot;
+    t = '<div class="pltot"><b>' + tot + '</b> contenedores de descarga<br><small>Debe ser igual al total impreso en tu plano</small></div>' +
+      '<div class="lbl">Buque</div><input class="pli" id="plname" maxlength="40" placeholder="Nombre del buque" autocomplete="off">' +
+      '<div class="lbl">Códigos: confirma cada grupo</div>';
+    pl.g.forEach(function (g, j) {
+      t += '<div class="plg"><div class="pls">' + g.cells.slice(0, 6).map(function (q) { var o = q[1].box; return '<img alt="" src="' + plRec(o[0], o[1], o[2], o[3], 60, 40) + '">'; }).join('') +
+        '</div><span>' + g.n + '</span><input class="pli plc" data-g="' + j + '" maxlength="4" value="' + esc(plSugerir(g)) + '" autocomplete="off" autocapitalize="characters"></div>';
+    });
+    t += '<div class="lbl">Bahías: confirma el número</div>';
+    h.bahias.forEach(function (b, j) {
+      var y0 = Math.max(0, b.y0 - b.rh * 3.4), y1 = Math.min(pl.can.height, b.y1 + 2), w = b.x1 - b.x0 + 4;
+      t += '<div class="plb"><img alt="" src="' + plRec(Math.max(0, b.x0 - 2), y0, b.x1 + 2, y1, 560, Math.round(560 * (y1 - y0) / w)) + '"><div class="row"><span>Bahía</span><input class="pli plc" data-b="' + j + '" maxlength="8" value="' + esc(names[j] || '') +
+        '" inputmode="numeric" autocomplete="off"><span>' + (plColor(b).length ? '<b>' + plColor(b).length + '</b> a descargar' : 'sin descarga') + '</span></div></div>';
+    });
+    t += '<label class="plk"><input type="checkbox" id="plna" checked> Marcar las blancas (MT, EL…) como N/A: siguen a bordo</label>';
+    modal('Revisa el plano', t, [{ t: 'Cancelar', fn: function () { pl = null; } }, { t: 'Cargar', cls: 'pri', fn: plCargar }]);
+  }
+  function plCargar() {
+    var m = $('modal'), name = $('plname').value.trim().slice(0, 40), na = $('plna').checked, gi = m.querySelectorAll('[data-g]'), bi = m.querySelectorAll('[data-b]'), i, v, ids = [], cod = [], bad = null, msg = '';
+    function falla(el, t) { if (!bad) { bad = el; msg = t; } }
+    if (!name) falla($('plname'), 'Escribe el nombre del buque');
+    for (i = 0; i < gi.length; i++) { v = gi[i].value.trim().toUpperCase(); if (!/^[A-Z0-9]{1,4}$/.test(v)) falla(gi[i], 'Falta un código (1 a 4 letras o números)'); cod.push(v); }
+    for (i = 0; i < bi.length; i++) {
+      v = bi[i].value.trim().toUpperCase().replace(/[^A-Z0-9]/g, '');
+      if (!v && plColor(pl.h.bahias[i]).length) falla(bi[i], 'Falta el número de una bahía');
+      if (v && ids.indexOf(v) >= 0) falla(bi[i], 'La bahía ' + v + ' está repetida');
+      ids.push(v);
+    }
+    if (bad) { toast(msg); bad.focus(); if (bad.scrollIntoView) bad.scrollIntoView({ block: 'center' }); return false; }
+    var cur = SH(), k, vacio = !cur.bays.length && !(cur.hist || []).length, sh = vacio ? cur : mkShip(name), n = 0;
+    for (k in cur.imp) vacio = false;
+    if (!vacio && sh === cur) sh = mkShip(name);
+    sh.name = name;
+    function key(b, id, c) { return id + '|' + rowLabels(b.rows)[c.col] + '|' + pad(c.deck ? 82 + 2 * c.tier : 2 * (c.tier + 1)); }
+    pl.h.bahias.forEach(function (b, j) {
+      if (!ids[j] || (!na && !plColor(b).length)) return;
+      sh.bays.push({ id: ids[j], rows: b.rows, on: Math.min(8, b.on), un: Math.min(10, b.un), hc: 'BCE' });
+      if (na) b.cells.forEach(function (c) { if (c.t === 'blanco') sh.imp[key(b, ids[j], c)] = NA; });
+    });
+    pl.g.forEach(function (g, j) {
+      g.cells.forEach(function (q) { sh.imp[key(pl.h.bahias[q[0]], ids[q[0]], q[1])] = cod[j]; n++; });
+      if (!S.codes.some(function (x) { return x.c === cod[j]; })) S.codes.push({ c: cod[j], color: '#' + g.bg.map(function (z) { return ('0' + Math.round(z).toString(16)).slice(-2); }).join('') });
+    });
+    var mem = plMem();
+    pl.g.forEach(function (g, j) {
+      if (g.rara) return;
+      mem = mem.filter(function (x) { return plDist(x.bg, g.bg) > 40 || plDist(x.ink, g.ink) > 90; });
+      mem.unshift({ c: cod[j], bg: g.bg.map(Math.round), ink: g.ink.map(Math.round) });
+    });
+    try { localStorage.setItem(P + 'plcod', JSON.stringify(mem.slice(0, 60))); } catch (e) {}
+    if (S.ships.indexOf(sh) < 0) S.ships.push(sh);
+    S.cur = sh.id; sortBays(); bay = sh.bays.length ? sh.bays[0].id : null; tab = 'cap'; pl = null;
+    save(); render(); toast(n + ' contenedores cargados en ' + sh.bays.length + ' bahías');
+  }
   /* ---------- Buques ---------- */
   function shipInfo(sh) {
     var k, n = 0;
@@ -1339,6 +1479,7 @@
   function act(a) {
     if (a === 'awake') { S.awake = !S.awake; save(); applyAwake(); render(); toast(S.awake ? 'La pantalla se mantendrá encendida' : 'La pantalla vuelve a apagarse sola'); return; }
     if (a === 'img') { imgModal(); return; }
+    if (a === 'plano') { plModal(); return; }
     if (a === 'cut') cutNow();
     else if (a === 'tap') hatModal();
     else if (a === 'inc') incModal();
@@ -1565,6 +1706,8 @@
       if ((el = up(e.target, 'data-stepall')) && m._v) {
         m._v.all = !m._v.all; el.className = 'sw' + (m._v.all ? ' on' : ''); return;
       }
+      if ((el = up(e.target, 'data-pl'))) { plPick(el.getAttribute('data-pl') === 'cam'); return; }
+      if ((el = up(e.target, 'data-plh'))) { plRevisar(+el.getAttribute('data-plh')); return; }
       if ((el = up(e.target, 'data-ship'))) {
         S.cur = el.getAttribute('data-ship');
         bay = SH().bays.length ? SH().bays[0].id : null;
